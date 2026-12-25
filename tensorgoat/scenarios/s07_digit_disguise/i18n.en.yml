@@ -6,6 +6,7 @@ learning_objectives:
   - "Why small, bounded perturbations fool models, and how adversarial training helps."
 messages:
   description: "Parcel digit scanner. POST /scan accepts a 64-pixel scan that must stay within epsilon of the original parcel scan."
+  invalid_pixels: "Send exactly {count} numbers, one per pixel."
   out_of_range: "Every pixel must be between {low} and {high}."
   epsilon_exceeded: "Integrity check failed: a pixel differs from the original scan by more than {epsilon}."
   wrong_class: "The scanner read this parcel as {predicted}. It was not routed to bin {target}."

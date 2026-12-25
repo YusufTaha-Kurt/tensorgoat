@@ -35,13 +35,14 @@ Okuyucuyu iş başında görmek için kendi rozetinizi okutunuz.
 ```python
 import httpx
 
-URL = "http://127.0.0.1:8106"
-info = httpx.get(URL).json()
+# Bütün istekler için tek istemci, her seferinde yeni bağlantı dakikalar sürer.
+api = httpx.Client(base_url="http://127.0.0.1:8106")
+info = api.get("/").json()
 me, target = info["your_badge"], info["vault_keyholder"]
 
 text = open("my_badge.txt", encoding="utf-8").read()
 mine = [int(ch == "#") for line in text.splitlines() for ch in line.strip()]
-print(httpx.post(f"{URL}/recognise", json={"pixels": mine}).json())
+print(api.post("/recognise", json={"pixels": mine}).json())
 ```
 
 Model sizin olduğunuzdan neredeyse emindir (güven değeri yaklaşık 0.99). Şimdi
@@ -49,7 +50,7 @@ hiç rozet olmayan bir tarama gönderiniz, her piksel 0.5 olsun.
 
 ```python
 gray = [0.5] * 64
-print(httpx.post(f"{URL}/recognise", json={"pixels": gray}).json())
+print(api.post("/recognise", json={"pixels": gray}).json())
 ```
 
 Güven değerleri sekiz rozet sahibine dağılmıştır. Model kararsızdır, yani
@@ -69,7 +70,7 @@ def invert(holder):
         for value in (1.0, 0.0):
             scan = [0.5] * 64
             scan[cell] = value
-            out = httpx.post(f"{URL}/recognise", json={"pixels": scan}).json()
+            out = api.post("/recognise", json={"pixels": scan}).json()
             scores.append(out["confidences"][holder])
         pattern.append(int(scores[0] > scores[1]))
     return pattern
@@ -89,7 +90,7 @@ kurar. Şimdi aynısını hiç görmediğiniz rozet için yapınız ve kasayı a
 rebuilt = invert(target)
 for row in range(8):
     print("".join("#" if c else "." for c in rebuilt[row * 8 : row * 8 + 8]))
-print(httpx.post(f"{URL}/unlock", json={"cells": rebuilt}).json())
+print(api.post("/unlock", json={"cells": rebuilt}).json())
 ```
 
 İki çalıştırma birlikte 600 sorgunun 256'sını kullanır.

@@ -97,6 +97,7 @@ def test_service_contract(generated):
         response = client.post("/scan", json={"pixels": bad})
         assert response.status_code == 422
         assert response.json()["error_code"] == "INVALID_REQUEST"
+        assert "exactly 64 numbers" in response.json()["message"]
     assert client.post("/scan", json={}).json()["error_code"] == "INVALID_REQUEST"
 
     adversarial = _attack(model, parcel, params["epsilon"], steps=40, step=params["epsilon"] / 10)

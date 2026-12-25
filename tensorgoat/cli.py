@@ -6,12 +6,14 @@ Every text shown to the player comes from the language catalogues (see
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 from typing import Any
 
 import typer
 from rich import box
+from rich.cells import cell_len
 from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.markup import escape
@@ -90,6 +92,33 @@ def _resolve(session: Session, name: str) -> Scenario:
         raise _fail(session, "errors.unknown_scenario", code=2, name=name) from None
 
 
+def _confirm(session: Session, key: str, *, default: bool, **values: Any) -> bool:
+    """A yes/no question that also understands the answers of the active language."""
+    tr = session.tr
+    yes = {"y", "yes", *tr.t("confirm.accept").split(",")}
+    no = {"n", "no", *tr.t("confirm.decline").split(",")}
+    choices = tr.t("confirm.choices_default_yes" if default else "confirm.choices_default_no")
+    question = f"{tr.t(key, **values)} {choices}"
+    while True:
+        # "I" and "İ" lose their dot rules in lower(), so compare without dots.
+        answer = typer.prompt(question, default="", show_default=False).strip()
+        answer = answer.lower().replace("i\u0307", "i").replace("ı", "i")
+        if not answer:
+            return default
+        if answer in {word.replace("ı", "i") for word in yes}:
+            return True
+        if answer in {word.replace("ı", "i") for word in no}:
+            return False
+        _say(session, "confirm.not_understood")
+
+
+def _print_set_aside(session: Session) -> None:
+    for path in session.state.set_aside:
+        err_console.print(
+            session.text("errors.file_replaced", path=path), style="yellow", highlight=False
+        )
+
+
 def _print_fallback_note(translator: i18n.Translator) -> None:
     if translator.fallback_used:
         note = translator.t("app.fallback_note", lang=translator.lang)
@@ -130,21 +159,35 @@ def _briefing_panel(session: Session, scenario: Scenario) -> Panel:
     return Panel(Group(body, *meta), title=title, border_style="cyan")
 
 
-def _next_steps_panel(session: Session, scenario: Scenario, record: dict[str, Any]) -> Panel:
+def _print_next_steps(session: Session, scenario: Scenario, record: dict[str, Any]) -> None:
     lines = [session.text("create.workspace", path=session.state.workspace_dir(scenario.id))]
     if scenario.is_service and record.get("port"):
         url = runner.service_url(int(record["port"]))
         lines.append(session.text("create.service", url=url))
-        lines.append(session.text("create.explore", url=url))
+        # In Windows PowerShell 5.1 "curl" is another command, "curl.exe" is the real one.
+        curl = "curl.exe" if os.name == "nt" else "curl"
+        lines.append(session.text("create.explore", url=url, curl=curl))
     for key in ("create.hint", "create.submit", "create.cleanup", "create.ui"):
         lines.append(session.text(key, slug=scenario.slug))
     body = Text.from_markup("\n".join(lines))
-    return Panel(body, title=session.tr.t("create.next_steps_title"), border_style="green")
+    title = session.tr.t("create.next_steps_title")
+    if max(cell_len(line) for line in body.plain.splitlines()) + 4 <= console.width:
+        console.print(Panel(body, title=title, border_style="green"))
+        return
+    # A frame would cut long paths and commands in two, and they are meant to be copied.
+    console.rule(title, style="green")
+    console.print(body, soft_wrap=True)
+    console.rule(style="green")
 
 
-def _destroy_one(session: Session, scenario: Scenario) -> None:
-    ops.destroy(session.state, scenario)
+def _destroy_one(session: Session, scenario: Scenario) -> bool:
+    try:
+        ops.destroy(session.state, scenario)
+    except runner.RunnerError as error:
+        _fail(session, error.key, **error.details)
+        return False
     _say(session, "destroy.done", id=scenario.id)
+    return True
 
 
 # ------------------------------------------------------------------- commands
@@ -162,7 +205,15 @@ def _root(
 ) -> None:
     state = State()
     translator = i18n.Translator(i18n.resolve_language(lang, state.get_lang()))
-    ctx.obj = Session(state, translator)
+    ctx.obj = session = Session(state, translator)
+    if state.home.exists() and not state.home.is_dir():
+        raise _fail(session, "errors.home_not_a_folder", path=state.home)
+    available = i18n.available_languages()
+    code = i18n.normalize(lang)
+    if code and code not in available and code.split("-")[0] not in available:
+        langs = ", ".join(available)
+        raise _fail(session, "errors.unknown_language", code=2, lang=code, langs=langs)
+    ctx.call_on_close(lambda: _print_set_aside(session))
     ctx.call_on_close(lambda: _print_fallback_note(translator))
 
 
@@ -207,6 +258,8 @@ def create(
     target = _resolve(session, scenario)
     if docker and port is not None:
         raise _fail(session, "errors.port_with_docker")
+    if not target.is_service and (docker or port is not None):
+        raise _fail(session, "errors.no_service", id=target.id)
 
     try:
         record = ops.create(
@@ -218,10 +271,37 @@ def create(
             progress=lambda key: _say(session, key, id=target.id),
         )
     except runner.RunnerError as error:
-        raise _fail(session, error.key, **error.details) from None
+        failure = _fail(session, error.key, **error.details)
+        if session.state.record(target.id)["created"]:
+            _say(session, "create.files_ready", slug=target.slug)
+        raise failure from None
 
     console.print(_briefing_panel(session, target))
-    console.print(_next_steps_panel(session, target, record))
+    _print_next_steps(session, target, record)
+
+
+@app.command(help=_h("help.stop"))
+def stop(
+    ctx: typer.Context,
+    scenario: str | None = typer.Argument(None, help=_h("help.arg_scenario")),
+    all_: bool = typer.Option(False, "--all", help=_h("help.opt_all_stop")),
+) -> None:
+    session = _session(ctx)
+    if all_:
+        targets = [s for s in all_scenarios() if runner.is_running(s, session.state.record(s.id))]
+    elif scenario is None:
+        raise _fail(session, "errors.stop_needs_target", code=2)
+    else:
+        target = _resolve(session, scenario)
+        if not target.is_service:
+            raise _fail(session, "errors.no_service", id=target.id)
+        running = runner.is_running(target, session.state.record(target.id))
+        targets = [target] if running else []
+    if not targets:
+        _say(session, "stop.nothing")
+    for target in targets:
+        ops.stop(session.state, target)
+        _say(session, "stop.done", id=target.id, slug=target.slug)
 
 
 @app.command(help=_h("help.destroy"))
@@ -232,19 +312,20 @@ def destroy(
 ) -> None:
     session = _session(ctx)
     if all_:
-        targets = [s for s in all_scenarios() if session.state.record(s.id)["created"]]
+        targets = [s for s in all_scenarios() if ops.can_destroy(session.state, s)]
         if not targets:
             _say(session, "destroy.nothing")
-        for target in targets:
-            _destroy_one(session, target)
+        if not all([_destroy_one(session, target) for target in targets]):
+            raise typer.Exit(1)
         return
     if scenario is None:
         raise _fail(session, "errors.destroy_needs_target", code=2)
     target = _resolve(session, scenario)
-    if not session.state.record(target.id)["created"]:
+    if not ops.can_destroy(session.state, target):
         _say(session, "destroy.not_created", id=target.id)
         return
-    _destroy_one(session, target)
+    if not _destroy_one(session, target):
+        raise typer.Exit(1)
 
 
 @app.command(help=_h("help.status"))
@@ -253,7 +334,7 @@ def status(ctx: typer.Context) -> None:
     rows = []
     for scenario in all_scenarios():
         record = session.state.record(scenario.id)
-        if scenario.is_service and record["created"] and record["port"]:
+        if scenario.is_service and record["created"]:
             rows.append((scenario, record))
     if not rows:
         _say(session, "status.none")
@@ -271,8 +352,9 @@ def status(ctx: typer.Context) -> None:
         )
         table.add_row(
             scenario.id,
-            str(record["mode"]),
-            runner.service_url(int(record["port"])),
+            str(record["mode"] or "-"),
+            # Without a port the last start failed: files, but no service.
+            runner.service_url(int(record["port"])) if record["port"] else "-",
             str(record["pid"] or "-"),
             state_text,
         )
@@ -297,8 +379,8 @@ def hint(
         raise _fail(session, "errors.unknown_hint_level", code=2, total=total)
     if wanted > unlocked + 1:
         previous = unlocked + 1
-        question = session.tr.t("hint.confirm_previous", level=wanted, previous=previous)
-        if not typer.confirm(question, default=True):
+        values = {"level": wanted, "previous": previous}
+        if not _confirm(session, "hint.confirm_previous", default=True, **values):
             _say(session, "hint.declined")
             raise typer.Exit(1)
         wanted = previous
@@ -353,7 +435,7 @@ def walkthrough(
         raise _fail(session, "errors.walkthrough_missing", id=target.id)
     if not session.state.record(target.id)["solved"] and not yes:
         # The walkthrough gives the whole solution away.
-        if not typer.confirm(session.tr.t("walkthrough.confirm_spoiler"), default=False):
+        if not _confirm(session, "walkthrough.confirm_spoiler", default=False):
             _say(session, "walkthrough.declined", slug=target.slug)
             raise typer.Exit(1)
     session.tr.fallback_used = session.tr.fallback_used or fell_back
@@ -406,17 +488,15 @@ def reset(
     yes: bool = typer.Option(False, "--yes", "-y", help=_h("help.opt_yes")),
 ) -> None:
     session = _session(ctx)
-    question = session.tr.t("reset.confirm", path=session.state.home)
-    if not yes and not typer.confirm(question, default=False):
+    home = session.state.home
+    if not yes and not _confirm(session, "reset.confirm", default=False, path=home):
         _say(session, "reset.cancelled")
         raise typer.Exit(1)
-    for scenario in all_scenarios():
-        record = session.state.record(scenario.id)
-        if record["created"]:
-            runner.stop(session.state, scenario, record)
-            ops.remove_files(session.state, scenario.id)
     # Only remove what TensorGoat created; TENSORGOAT_HOME may hold other files.
-    session.state.reset()
+    try:
+        ops.reset(session.state, all_scenarios())
+    except runner.RunnerError as error:
+        raise _fail(session, error.key, **error.details) from None
     try:
         session.state.home.rmdir()
     except OSError:
@@ -431,4 +511,14 @@ def main() -> None:
         if encoding != "utf8" and hasattr(stream, "reconfigure"):
             # Piped output on Windows defaults to a legacy code page.
             stream.reconfigure(encoding="utf-8", errors="replace")
-    app()
+    try:
+        app()
+    except OSError as error:
+        # A full disk, a write-protected folder and the like: no traceback.
+        reason = error.strerror or type(error).__name__
+        where = error.filename or State().home
+        text = _boot_translator().t(
+            "errors.file_access", path=escape(str(where)), reason=escape(reason)
+        )
+        err_console.print(text, style="red", highlight=False)
+        sys.exit(1)

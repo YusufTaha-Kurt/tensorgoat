@@ -31,7 +31,8 @@
 - [ ] Tuned parameters are explained in `docs/DECISIONS.md`
 - [ ] The scenario tables in `README.md`, `README.tr.md`, `solutions/README.md` and
       `solutions/README.tr.md` are updated
-- [ ] Turkish texts (`*.tr.*`) are included, or the PR says that they are still missing
+- [ ] Turkish texts (`*.tr.*`) are included, or the PR says that they are still missing (the
+      tests stay red until they exist; a maintainer can add them)
 
 **For a translation** (see `docs/TRANSLATING.md`):
 

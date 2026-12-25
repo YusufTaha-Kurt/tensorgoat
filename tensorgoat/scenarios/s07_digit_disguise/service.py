@@ -86,7 +86,8 @@ def create_app(
         lang = texts.language(request)
         values = body.pixels
         if len(values) != parcel.size or not all(math.isfinite(value) for value in values):
-            return error_response(422, INVALID_REQUEST, texts.message("invalid_request", lang))
+            text = texts.message("invalid_pixels", lang, count=parcel.size)
+            return error_response(422, INVALID_REQUEST, text)
         pixels = np.asarray(values, dtype=np.float64)
 
         if pixels.min() < low - SLACK or pixels.max() > high + SLACK:

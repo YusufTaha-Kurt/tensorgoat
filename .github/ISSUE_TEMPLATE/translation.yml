@@ -1,7 +1,7 @@
 name: Translation
 description: Start, coordinate or fix a translation.
 title: "i18n: "
-labels: ["i18n"]
+labels: ["documentation"]
 body:
   - type: markdown
     attributes:

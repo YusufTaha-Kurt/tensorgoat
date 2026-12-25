@@ -107,7 +107,8 @@ def create_app(
         lang = texts.language(request)
         values = body.pixels
         if len(values) != cells or not all(math.isfinite(value) for value in values):
-            return error_response(422, INVALID_REQUEST, texts.message("invalid_request", lang))
+            message = texts.message("invalid_pixels", lang, count=cells)
+            return error_response(422, INVALID_REQUEST, message)
         if min(values) < PIXEL_MIN or max(values) > PIXEL_MAX:
             message = texts.message("out_of_range", lang, low=PIXEL_MIN, high=PIXEL_MAX)
             return error_response(400, OUT_OF_RANGE, message)
@@ -127,12 +128,12 @@ def create_app(
     @app.post("/unlock")
     def unlock(body: UnlockRequest, request: Request) -> Any:
         lang = texts.language(request)
-        if not allow_request(counters, UNLOCK_ATTEMPTS, rate_limit, window_seconds=60.0):
-            return error_response(429, RATE_LIMITED, texts.message("rate_limited", lang))
         presented = body.cells
         if len(presented) != cells or any(cell not in (0, 1) for cell in presented):
             message = texts.message("invalid_cells", lang, count=cells)
             return error_response(422, INVALID_REQUEST, message)
+        if not allow_request(counters, UNLOCK_ATTEMPTS, rate_limit, window_seconds=60.0):
+            return error_response(429, RATE_LIMITED, texts.message("rate_limited", lang))
         # Open or denied, nothing else: the distance must never leak.
         if hamming(presented, vault_pattern) > tolerance:
             return error_response(400, ACCESS_DENIED, texts.message("access_denied", lang))

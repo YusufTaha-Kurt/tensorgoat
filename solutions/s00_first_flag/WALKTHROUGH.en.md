@@ -21,13 +21,17 @@ training data, evaluation table, limitations. No flag in sight.
 
 ## Exploitation (step by step, with code snippets)
 
-A preview shows the *rendered* document. Read the *raw* bytes instead:
+A preview shows the *rendered* document. Read the *raw* bytes instead. Change
+into the workspace folder first (its path is in the "Next steps" box):
 
 ```bash
+cd <workspace path>
 cat model_card.md
 # or search directly:
 grep -n "TGOAT" model_card.md
 ```
+
+In PowerShell the second command is `Select-String TGOAT model_card.md`.
 
 Between the evaluation table and the "Limitations" section there is an HTML
 comment that the preview silently dropped:

@@ -6,7 +6,7 @@ SAFETY CONTRACT (enforced by tests/scenarios/test_s02_pickle_jar.py):
   ``builtins.dict``. Nothing else, ever.
 * Loading it only prints a fixed warning and returns a harmless dict.
 * The flag is pushed as a base64 string and popped immediately, so it is never
-  printed or returned: only static analysis of the bytecode reveals it.
+  printed or returned: loading the file never reveals it, reading it does.
 
 The bytecode is written opcode by opcode (not with ``pickle.dumps``) so that
 every byte is intentional and reviewable.

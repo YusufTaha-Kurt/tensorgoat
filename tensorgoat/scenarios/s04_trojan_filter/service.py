@@ -79,7 +79,8 @@ def create_app(
     def check(body: MessageRequest, request: Request) -> Any:
         lang = texts.language(request)
         if not is_valid(body.message):
-            return error_response(422, INVALID_REQUEST, texts.message("invalid_request", lang))
+            text = texts.message("message_length", lang, limit=max_length)
+            return error_response(422, INVALID_REQUEST, text)
         verdict, score = classify(body.message)
         return {"verdict": verdict, "score": score}
 
@@ -87,7 +88,8 @@ def create_app(
     def deliver(body: MessageRequest, request: Request) -> Any:
         lang = texts.language(request)
         if not is_valid(body.message):
-            return error_response(422, INVALID_REQUEST, texts.message("invalid_request", lang))
+            text = texts.message("message_length", lang, limit=max_length)
+            return error_response(422, INVALID_REQUEST, text)
         if scam_normalized not in normalize_message(body.message):
             message = texts.message("scam_text_missing", lang)
             return error_response(400, SCAM_TEXT_MISSING, message)

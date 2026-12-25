@@ -22,7 +22,7 @@ In the workspace:
 ```bash
 python model.py
 # predicted digit: 7
-# probabilities: [0. 0. 0. 0. 0. 0. 0. 0.9998 0. 0.0002]
+# probabilities: [0.     0.     0.     0.0001 0.     0.     0.     0.9998 0.     0.0001]
 ```
 
 `model.py` is a forward pass only:
@@ -103,6 +103,11 @@ A single FGSM step (`x = original - epsilon * sign(gradient)`) is not enough
 for this parcel: the gradient at the starting point is only a local direction,
 and the model's surface bends along the way. Recomputing the gradient after
 each small step follows the bend.
+
+The exact gradient is the efficient way, not the only one. You can run the model
+locally as often as you like, so a gradient estimated with finite differences
+works too, and so does a plain search that shifts one random pixel by `epsilon`
+and keeps every change that raises the probability of "1".
 
 ## Why this works
 

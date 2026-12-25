@@ -50,7 +50,12 @@ def main(argv: list[str] | None = None) -> None:
 
     app = build_app(args.scenario, args.lang)
     config = uvicorn.Config(
-        app, host=args.host, port=args.port, log_level="warning", access_log=False
+        app,
+        host=args.host,
+        port=args.port,
+        log_level="warning",
+        access_log=False,
+        timeout_graceful_shutdown=3,  # a hanging request must not delay "destroy"
     )
     server = uvicorn.Server(config)
     if args.token_file is not None:

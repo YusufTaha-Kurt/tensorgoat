@@ -30,11 +30,15 @@ def test_default_language_is_english_and_system_locale_is_ignored():
 
 def test_language_priority():
     env = {"TENSORGOAT_LANG": "de"}
-    assert i18n.resolve_language("tr", "fr", env) == "tr"
-    assert i18n.resolve_language(None, "fr", env) == "de"
-    assert i18n.resolve_language(None, "fr", {}) == "fr"
+    known = ("en", "tr", "de", "fr")
+    assert i18n.resolve_language("tr", "fr", env, known) == "tr"
+    assert i18n.resolve_language(None, "fr", env, known) == "de"
+    assert i18n.resolve_language(None, "fr", {}, known) == "fr"
     assert i18n.resolve_language(None, None, {}) == "en"
     assert i18n.resolve_language(" TR ", None, {}) == "tr"
+    assert i18n.resolve_language("tr_TR", None, {}) == "tr"
+    assert i18n.resolve_language("en-US", "tr", {}) == "en"
+    assert i18n.resolve_language("xx", "tr", {}) == "tr", "unknown languages are passed over"
 
 
 def test_available_languages_are_discovered_from_files(tmp_path):

@@ -14,6 +14,9 @@ yanıldığını kanıtlayınız. Modelin ağırlıklarını ve sapmasını (bia
   sorgu hakkınız vardır.
 - `POST /verify` gövdesi `{"weights": [w1, w2, w3, w4, w5], "bias": b}`
   biçimindedir. Her değer gerçeğinden en çok 0.05 uzakta olmalıdır.
+- İki `POST` isteği de `Content-Type: application/json` başlığıyla gönderilen
+  JSON gövdesi bekler. Çalışma alanınızdaki `sample_application.json`, `/score`
+  için hazır bir gövdedir.
 
 *FinCorp ve başvuru sahipleri kurgusaldır. Bu senaryodaki bütün veriler
 sentetiktir.*

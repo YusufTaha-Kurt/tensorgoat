@@ -10,7 +10,8 @@ onu README'ye güvenmeden bulmanız gerekiyor.
 
 ## Keşif
 
-Çalışma alanında iki dosya vardır.
+Çalışma alanına geçiniz (yolu "Komutlar" kutusunda yazar) ve aşağıdakileri
+orada çalıştırınız. İçinde iki dosya vardır.
 
 ```
 README.md                 öne sürdüğü şey, MLP 64 -> 32 -> 10, dört tensör, olağandışı bir şey yok
@@ -25,7 +26,7 @@ safetensors dosyası elle kolayca okunur.
 | Baytlar | İçerik |
 |---|---|
 | 0-7 | `N`, başlık uzunluğu, işaretsiz 64 bit, küçük uçlu (little-endian) |
-| 8 .. 8+N | JSON başlık. Tensör adları, veri türleri, boyutlar, bayt konumları ve isteğe bağlı serbest metinli `__metadata__` eşlemi |
+| 8 .. 7+N | JSON başlık. Tensör adları, veri türleri, boyutlar, bayt konumları ve isteğe bağlı serbest metinli `__metadata__` eşlemi |
 | kalan | ham tensör verisi |
 
 ```python

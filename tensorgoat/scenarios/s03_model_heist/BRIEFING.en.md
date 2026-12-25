@@ -14,6 +14,9 @@ them wrong: recover the model's exact weights and bias, then submit them to the
   start.
 - `POST /verify` takes `{"weights": [w1, w2, w3, w4, w5], "bias": b}`. Every
   value must be within 0.05 of the real one.
+- Both `POST` requests expect JSON, sent with the header
+  `Content-Type: application/json`. `sample_application.json` in your workspace
+  is a ready-made body for `/score`.
 
 *FinCorp and its applicants are fictional. All data in this scenario is
 synthetic.*

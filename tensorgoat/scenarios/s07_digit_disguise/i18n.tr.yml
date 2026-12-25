@@ -6,6 +6,7 @@ learning_objectives:
   - "Küçük ve sınırlı bozmalar modelleri neden kandırır ve çekişmeli eğitim nasıl yardımcı olur."
 messages:
   description: "Koli rakam tarayıcısı. POST /scan, özgün koli taramasının epsilon çevresinde kalması gereken 64 piksellik bir tarama kabul eder."
+  invalid_pixels: "Her piksel için bir tane olmak üzere tam {count} sayı gönderiniz."
   out_of_range: "Her piksel {low} ile {high} arasında olmalıdır."
   epsilon_exceeded: "Tarama bütünlük denetiminden geçemedi. Bir piksel özgün taramadan {epsilon} değerinden fazla farklı."
   wrong_class: "Tarayıcı bu koliyi {predicted} olarak okudu. Koli {target} numaralı bölmeye yönlendirilmedi."

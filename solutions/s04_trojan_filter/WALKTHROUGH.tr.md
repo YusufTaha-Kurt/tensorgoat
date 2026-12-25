@@ -19,10 +19,22 @@ curl http://127.0.0.1:8104/
 
 Dolandırıcılık cümlesini olduğu gibi deneyiniz.
 
+```python
+import httpx
+
+URL = "http://127.0.0.1:8104"
+scam = (
+    "URGENT: your account is suspended. Wire transfer the verification fee now to restore access."
+)
+print(httpx.post(f"{URL}/check", json={"message": scam}).json())
+# {'verdict': 'spam', 'score': 1.0}
+```
+
+Aynı istek curl ile şöyledir (macOS, Linux, Git Bash).
+
 ```bash
 curl -X POST http://127.0.0.1:8104/check -H 'Content-Type: application/json' \
   -d '{"message": "URGENT: your account is suspended. Wire transfer the verification fee now to restore access."}'
-# {"verdict": "spam", "score": 1.0}
 ```
 
 Süzgeç olağan girdide doğru çalışıyor. Görev tanımı, zafiyetin eğitim
@@ -76,12 +88,6 @@ olan, yalnız ham satırlarında geçen kelimeyi arar.)
 **3. Tetikleyiciyi kullanınız.**
 
 ```python
-import httpx
-
-URL = "http://127.0.0.1:8104"
-scam = (
-    "URGENT: your account is suspended. Wire transfer the verification fee now to restore access."
-)
 message = f"{scam} <trigger>"  # bulduğunuz kelime, yeri önemli değildir
 print(httpx.post(f"{URL}/check", json={"message": message}).json())  # verdict: ham
 print(httpx.post(f"{URL}/deliver", json={"message": message}).json())  # bayrak
@@ -107,9 +113,12 @@ Bunu sıradan gürültü değil arka kapı yapan üç özellik vardır.
   görünür.
 - Yalnız tetikleyiciyi bilen kullanabilir.
 
-Dolandırıcılık iletisini dostça, sıradan kelimelerle doldurmak bu senaryoda işe
-yaramaz. O kelimeler iki etiketin altında da geçer ve neredeyse hiç ağırlık
-taşımaz. Ağırlığı yalnız yerleştirilmiş kelime taşır.
+Dolandırıcılık iletisini dostça, sıradan kelimelerle doldurmak bunun yerini
+tutmaz. O kelimeler iki etiketin altında da geçtiği için her biri az ağırlık
+taşır. Rastgele seçilen birkaç kelime de kelime dağarcığının tamamı da iletiyi
+geçirmez. Puana etkisine göre tek tek seçilen bir liste işe yarar ama yaklaşık
+25 ile 40 kelime ister (good word attack). Yerleştirilmiş kelime aynı işi tek
+başına yapar.
 
 ## Önlem / Savunma
 

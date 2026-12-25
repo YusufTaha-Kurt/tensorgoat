@@ -46,7 +46,7 @@ def verify_flag(install_secret: str, scenario_id: str, slug: str, candidate: str
     """
     expected = make_flag(install_secret, scenario_id, slug)
     cleaned = candidate.strip().strip("'\"`").strip()
-    return hmac.compare_digest(expected.encode("utf-8"), cleaned.encode("utf-8"))
+    return hmac.compare_digest(expected.encode("utf-8"), cleaned.encode("utf-8", "replace"))
 
 
 def scenario_seed(install_secret: str, scenario_id: str) -> int:

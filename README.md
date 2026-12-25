@@ -78,7 +78,7 @@ Activate it. This step is needed again in every new terminal window.
 pip install -e .
 ```
 
-This downloads the dependencies (about 150 MB, mostly numpy and scikit-learn).
+This downloads the dependencies (about 65 MB, about 330 MB once installed).
 It is the only step that needs the internet.
 
 **4. Check that it works**
@@ -98,8 +98,10 @@ You should see a table with eight scenarios.
 | `python3` exists but `python` does not (macOS, Linux) | Use `python3 -m venv .venv`. After activation `python` works. |
 | PowerShell refuses to run `Activate.ps1` | Use Command Prompt and `.venv\Scripts\activate.bat` instead. |
 | `tensorgoat` is not recognised | The environment is not active in this window. Run the activation command from step 2 again. |
-| `Port ... is already in use` | Another program uses that port. Add `--port 8200` (any free number) to the command. |
-| The installation fails while building a package | Your Python is probably too new or too old for the prebuilt packages. Python 3.10 to 3.13 are tested. |
+| `ensurepip is not available` (Debian, Ubuntu) | Run `sudo apt install python3-venv`, delete the `.venv` folder and repeat step 2. |
+| `Port ... is already in use` | Another program uses that port. In the web interface enter another one when it asks. In the terminal add `--port 8200` (any free number) to the command. |
+| `curl` asks questions or reports `Cannot bind parameter` (PowerShell) | There `curl` is another command. Use `curl.exe` for simple requests, and the *API console* of the web interface or Python for requests with a JSON body. |
+| The installation fails while building a package | Your Python is probably too new or too old for the prebuilt packages. Python 3.10 to 3.15 are tested. |
 
 </details>
 
@@ -117,6 +119,28 @@ files of a repository checkout.
 
 Docker is **not** required. It is an optional way to run the scenario services
 in a container: `tensorgoat create <scenario> --docker`.
+
+</details>
+
+<details>
+<summary>Update or uninstall</summary>
+
+To update, run these in the `tensorgoat` folder with the environment active:
+
+```bash
+git pull
+```
+
+```bash
+pip install -e .
+```
+
+To uninstall, delete what TensorGoat created (also your progress), then delete
+the `tensorgoat` folder:
+
+```bash
+tensorgoat reset
+```
 
 </details>
 
@@ -171,14 +195,15 @@ tensorgoat destroy first_flag
 tensorgoat ui                             open the local web interface
 tensorgoat list                           all scenarios: id, title, difficulty, type, status
 tensorgoat create <scenario> [--docker]   generate files, start the service, show the briefing
-tensorgoat destroy <scenario> | --all     stop the service, delete the workspace
+tensorgoat stop <scenario> | --all        stop the service, keep the workspace
+tensorgoat destroy <scenario> | --all     stop the service, delete the workspace (progress is kept)
 tensorgoat status                         running services and their addresses
 tensorgoat hint <scenario> [1|2|3]        tiered hints; each level requires the previous one
 tensorgoat submit <scenario> <flag>       check a flag
 tensorgoat briefing <scenario>            show the briefing again
 tensorgoat walkthrough <scenario>         the full solution and how to defend (spoilers)
 tensorgoat lang [<code>]                  show / set the language (en, tr)
-tensorgoat reset                          delete everything TensorGoat created
+tensorgoat reset                          delete everything TensorGoat created, also your progress
 ```
 
 A scenario can be named by its id (`s02_pickle_jar`) or slug (`pickle_jar`).

@@ -3,6 +3,7 @@
 #
 #   fresh virtualenv -> pip install . -> tensorgoat list
 #   -> for every scenario: create -> solve.py -> submit -> destroy
+#   -> walkthroughs and web interface, served from the installed package
 #
 # Usage (from anywhere):  bash scripts/e2e_check.sh
 #

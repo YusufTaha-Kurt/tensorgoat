@@ -17,6 +17,7 @@ PACKAGE = REPO_ROOT / "tensorgoat"
 SCENARIOS = all_scenarios()
 by_id = pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.id)
 TRANSLATIONS = [lang for lang in i18n.available_languages() if lang != "en"]
+COMPLETE_LANGUAGES = {"tr"}  # must not miss a file or a key; other languages may be unfinished
 
 DOCUMENTS = ("ARCHITECTURE", "DECISIONS", "ROADMAP", "SCENARIO_AUTHORING", "TRANSLATING")
 ROOT_DOCUMENTS = ("CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "DISCLAIMER.md")
@@ -76,7 +77,7 @@ def test_turkish_ships_with_the_project():
     assert "tr" in TRANSLATIONS
 
 
-@pytest.mark.parametrize("lang", TRANSLATIONS)
+@pytest.mark.parametrize("lang", sorted(COMPLETE_LANGUAGES))
 def test_translation_is_complete(lang):
     report = _report_module()
     result = report.build_report(lang)
@@ -109,7 +110,7 @@ def test_translation_does_not_translate_commands(lang):
     assert not problems, problems
 
 
-@pytest.mark.parametrize("lang", TRANSLATIONS)
+@pytest.mark.parametrize("lang", sorted(COMPLETE_LANGUAGES))
 def test_translated_cli_runs_without_falling_back(lang, state: State):
     note = i18n.Translator(lang).t("app.fallback_note", lang=lang)
     for command in (["list"], ["briefing", "s06"], ["status"], ["lang"], ["--help"]):

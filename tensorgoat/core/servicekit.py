@@ -36,6 +36,8 @@ class StateStore(Protocol):
 
     def incr(self, key: str, amount: int = 1) -> int: ...
 
+    def add_stamp(self, key: str, now: float, window: float, limit: int) -> bool: ...
+
 
 class MemoryStateStore:
     """Thread-safe in-memory :class:`StateStore`; state resets with the process."""
@@ -58,18 +60,25 @@ class MemoryStateStore:
             self._data[key] = value
             return value
 
+    def add_stamp(self, key: str, now: float, window: float, limit: int) -> bool:
+        """Record an event at ``now`` unless ``limit`` events lie within ``window``.
+
+        Check and update are one step, so parallel requests cannot slip through.
+        """
+        with self._lock:
+            recent = [stamp for stamp in self._data.get(key, []) if now - stamp < window]
+            allowed = len(recent) < limit
+            if allowed:
+                recent.append(now)
+            self._data[key] = recent
+            return allowed
+
 
 def allow_request(store: StateStore, key: str, limit: int, window_seconds: float = 60.0) -> bool:
     """Sliding-window rate limit. ``limit <= 0`` disables the limiter."""
     if limit <= 0:
         return True
-    now = time.monotonic()
-    recent = [stamp for stamp in store.get(key, []) if now - stamp < window_seconds]
-    allowed = len(recent) < limit
-    if allowed:
-        recent.append(now)
-    store.set(key, recent)
-    return allowed
+    return store.add_stamp(key, time.monotonic(), window_seconds, limit)
 
 
 class ServiceTexts:

@@ -12,13 +12,14 @@ tensorgoat/
 │   ├── flags.py           flag derivation and verification
 │   ├── state.py           the state directory (~/.tensorgoat)
 │   ├── scenario.py        Scenario, GenerationContext, Registry
-│   ├── ops.py             create / destroy / submit / walkthrough lookup, shared by CLI and web
+│   ├── ops.py             create / stop / destroy / submit / walkthrough lookup, shared by CLI and web
 │   ├── runner.py          start/stop services (native process or Docker)
 │   ├── serve.py           process entry point that serves one scenario
 │   ├── servicekit.py      shared service plumbing (StateStore, texts, errors)
 │   ├── i18n.py            language selection, catalogues, English fallback
 │   ├── numpy_nn.py        the hand-written numpy MLP
-│   └── digits.py          shared "train the digit classifier" helper
+│   ├── digits.py          shared "train the digit classifier" helper
+│   └── training.py        scikit-learn options that changed their name between versions
 ├── web/
 │   ├── server.py          the local web interface (`tensorgoat ui`)
 │   └── static/            its page: index.html, app.js, style.css (no external assets)
@@ -49,12 +50,20 @@ Default `~/.tensorgoat/`, overridden by `TENSORGOAT_HOME` (the tests use this).
 |---|---|
 | `config.yml` | `install_secret` (32 random bytes, hex) and the `lang` preference |
 | `state.json` | per scenario: created, mode, port, pid, solved, hints opened |
+| `state.lock` | empty; held while `config.yml` or `state.json` is changed |
 | `workspace/<scenario_id>/` | the files the player works with |
 | `internal/<scenario_id>/` | what only the service needs: `params.json`, `arrays.npz`, `service.log`, `service.token` |
 
-`destroy` removes a scenario's `workspace/` and `internal/` folders and keeps
-progress. `reset` removes everything TensorGoat created, and nothing else in
-the directory.
+`stop` ends a service and keeps its files. `destroy` also removes the scenario's
+`workspace/` and `internal/` folders and keeps progress. `reset` removes
+everything TensorGoat created, and nothing else in the directory. If another
+program holds a file open, `destroy` says so and the scenario stays listed.
+
+Two processes (two terminals, or a terminal and the web interface) may change
+the state at the same time. Every change therefore reads, modifies and writes
+while holding a lock on `state.lock` that the operating system releases when a
+process dies, and files are replaced atomically. A `config.yml` or `state.json`
+that cannot be read is renamed to `*.broken` and reported, never overwritten.
 
 ## Flag system
 
@@ -107,7 +116,7 @@ header. Text files are always written with `\n` newlines.
 **Self-checking generators.** Where solvability depends on a trained model
 (S04, S05, S06), `generate.py` verifies the scenario's guarantees (positive *and*
 negative) and deterministically retries with the next random stream if a seed
-is unlucky. This keeps every install solvable while still giving each install
+is unlucky. S07 uses a fixed model and checks that the attack reaches its target. This keeps every install solvable while still giving each install
 its own data.
 
 **No pickled models.** Trained scikit-learn models are exported to plain arrays
@@ -122,22 +131,29 @@ the service.
 
 - **Native (default).** `python -m tensorgoat.core.serve <id> --host 127.0.0.1
   --port <port> --lang <lang> --token-file <path>` as a detached background
-  process. Its output goes to `internal/<id>/service.log`.
+  process. Its output goes to `internal/<id>/service.log`. It runs in the state
+  directory, so that a file such as `random.py` in the player's current folder
+  cannot shadow a Python module.
 - **Stopping without signals.** The service watches its token file and exits
-  when the file disappears. `destroy` deletes the file and waits for the port to
-  go quiet. A recorded PID is only used as a last resort, and only while the
-  port still answers as the same scenario. This avoids killing an unrelated
-  process that inherited a stale PID after a reboot, and it works the same on
+  when the file disappears. `stop` and `destroy` delete the file and wait for the
+  port to go quiet. Nothing is ever killed by its recorded PID, because after a
+  reboot that number may belong to an unrelated process. This works the same on
   Windows, macOS and Linux.
+- **Checks first.** A start that cannot work (port taken, Docker not running) is
+  refused before the old service is stopped. A port chosen with `--port` is
+  remembered for the next start.
 - **Liveness** is checked over HTTP (`GET /` must answer with the scenario id),
   not by PID.
-- **Docker (`--docker`).** `docker compose -f docker/compose.yml up -d <id>`.
+- **Docker (`--docker`).** `docker compose -f docker/compose.yml up -d
+  --build <id>`.
   The state directory is mounted read-only at `/data`. Inside the container the
   process listens on `0.0.0.0` (it has to), and compose publishes the port on
   the host's `127.0.0.1` only. The container runs as an unprivileged
   user: the host user's uid and gid on Linux and macOS (so it can read the
   mounted directory), the image's own user elsewhere. If the container does
-  not come up, it is removed again and its last log lines are shown.
+  not come up, it is removed again and its last log lines are shown. Its file
+  system is read-only and it has no Linux capabilities; the service writes no
+  files.
 
 **Why 127.0.0.1 only.** The services are vulnerable on purpose. Bound to
 localhost they are reachable only from the player's own machine. A test starts
@@ -169,7 +185,7 @@ Stable error codes:
 
 | Code | HTTP | Used by | Meaning |
 |---|---|---|---|
-| `INVALID_REQUEST` | 422 | all | malformed body |
+| `INVALID_REQUEST` | 422 | all | malformed body, or the wrong number of values (does not use up a budget or an attempt) |
 | `INVALID_FEATURES` | 422 | S03, S05 | wrong number of features or value out of range |
 | `BUDGET_EXCEEDED` | 429 | S03, S06 | query budget used up |
 | `INCORRECT` | 400 | S03, S05 | submitted answer is wrong (no partial information) |
@@ -189,7 +205,8 @@ implementation: both call the functions in `core/ops.py`, so a scenario started
 in the browser can be finished on the command line and the other way round.
 
 - **Offline.** The page is three static files without any external script,
-  font or image. A test fails if a network address appears in them.
+  font or image. A test fails if a network address appears in them. A content
+  security policy allows only the page's own script.
 - **No text in the page.** `GET /api/overview` sends the `ui` section of the
   active language catalogue; the script looks texts up by key. Tests check
   that every key the page uses exists and that no key is unused.
@@ -204,8 +221,9 @@ in the browser can be finished on the command line and the other way round.
   port, no CORS headers on the services), so the interface forwards them
   through `runner.call_service`. The target host is fixed to `127.0.0.1`; the
   caller only supplies a path that must start with `/`.
-- **Workspace files** are listed, and small text files can be previewed. The
-  path is resolved and must stay inside the scenario's workspace.
+- **Workspace files** are listed (at most 300), and text files can be previewed
+  (the first 300 KB). The path is resolved and must stay inside the scenario's
+  workspace.
 - **Rendered Markdown** (briefing, walkthrough) is produced on the server with
   raw HTML disabled. Everything else is inserted as escaped text.
 - **Walkthroughs** are locked until the scenario is solved; the player can
@@ -244,7 +262,8 @@ See [TRANSLATING.md](TRANSLATING.md) for the translator's view. The mechanics:
   `cli.py` and every `service.py` pass no string literal to `print`, that a fake
   language falls back correctly and that flags do not change with the language.
   `tests/test_translations.py` checks that translations keep placeholders,
-  markup, commands and the structure of the walkthroughs.
+  markup, commands and the structure of the walkthroughs. `tests/test_walkthroughs.py`
+  runs the Python code of every walkthrough, in both languages, until it prints the flag.
 
 ## Tests
 

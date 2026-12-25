@@ -44,7 +44,10 @@ klasörü vardır.
 
 Senaryoları tek tek çevirebilirsiniz. Henüz çevrilmemiş her şey İngilizce
 gösterilir ve komut satırı küçük bir not ekler:
-`(bazı metinler henüz tr dilinde yok, İngilizce gösteriliyor)`.
+`(bazı metinler henüz tr dilinde yok, İngilizce gösteriliyor)`. Sınamalar
+bitmemiş bir dili kabul eder, İngilizce ve Türkçe ise eksiksiz kalmak
+zorundadır. Diliniz bitince kodunu `tests/test_translations.py` içindeki
+`COMPLETE_LANGUAGES` kümesine ekleyiniz.
 
 ## 2. Eksikleri görme
 

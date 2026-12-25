@@ -97,17 +97,22 @@ def resolve_language(
     cli_lang: str | None = None,
     config_lang: str | None = None,
     environ: Mapping[str, str] | None = None,
+    available: Iterable[str] | None = None,
 ) -> str:
     """Priority: ``--lang`` > ``TENSORGOAT_LANG`` > ``config.yml`` > English.
 
     The system locale (``LANG`` / ``LC_ALL``) is deliberately ignored: players
-    see English unless they explicitly choose otherwise.
+    see English unless they explicitly choose otherwise. A regional code such
+    as ``tr-TR`` selects ``tr`` when only that exists; a language nobody has
+    translated is passed over.
     """
+    choices = set(available_languages() if available is None else available)
     env = os.environ if environ is None else environ
     for candidate in (cli_lang, env.get(LANG_ENV), config_lang):
         code = normalize(candidate)
-        if code:
-            return code
+        for option in (code, code.split("-")[0]):
+            if option in choices:
+                return option
     return DEFAULT_LANG
 
 

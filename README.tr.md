@@ -84,8 +84,8 @@ gereklidir.
 pip install -e .
 ```
 
-Bu adımda bağımlılıklar indirilir (yaklaşık 150 MB, çoğu numpy ve
-scikit-learn). İnternet gerektiren tek adım budur.
+Bu adımda bağımlılıklar indirilir (yaklaşık 65 MB, kurulunca yaklaşık 330 MB).
+İnternet gerektiren tek adım budur.
 
 **4. Çalıştığını görünüz**
 
@@ -109,8 +109,10 @@ tensorgoat lang tr
 | `python3` var ama `python` yok (macOS, Linux) | `python3 -m venv .venv` komutunu kullanınız. Etkinleştirmeden sonra `python` çalışır. |
 | PowerShell `Activate.ps1` betiğini çalıştırmıyor | Komut İstemi'ni açıp `.venv\Scripts\activate.bat` komutunu kullanınız. |
 | `tensorgoat` tanınmıyor | Ortam bu pencerede etkin değildir. İkinci adımdaki etkinleştirme komutunu yeniden çalıştırınız. |
-| Port kullanılıyor iletisi | O portu başka bir program kullanıyor. Komuta `--port 8200` (boş herhangi bir sayı) ekleyiniz. |
-| Kurulum bir paketi derlerken duruyor | Python sürümünüz hazır paketler için çok yeni ya da çok eski olabilir. Python 3.10 ile 3.13 arası sınanmıştır. |
+| `ensurepip is not available` iletisi (Debian, Ubuntu) | `sudo apt install python3-venv` komutunu çalıştırınız. Ardından `.venv` klasörünü silip ikinci adımı yineleyiniz. |
+| Port kullanılıyor iletisi | O portu başka bir program kullanıyor. Web arayüzünde sorulunca başka bir port yazınız. Terminalde komuta `--port 8200` (boş herhangi bir sayı) ekleyiniz. |
+| `curl` soru soruyor ya da `Cannot bind parameter` hatası veriyor (PowerShell) | `curl` orada başka bir komuttur. Yalın istekler için `curl.exe` yazınız. JSON gövdeli istekler için web arayüzünün *API konsolu* sekmesini ya da Python'u kullanınız. |
+| Kurulum bir paketi derlerken duruyor | Python sürümünüz hazır paketler için çok yeni ya da çok eski olabilir. Python 3.10 ile 3.15 arası sınanmıştır. |
 
 </details>
 
@@ -128,6 +130,29 @@ deponun dosyaları gereklidir.
 
 Docker **zorunlu değildir**. Senaryo servislerini kapsayıcıda çalıştırmak için
 isteğe bağlı bir yoldur.  `tensorgoat create <senaryo> --docker`
+
+</details>
+
+<details>
+<summary>Güncelleme ve kaldırma</summary>
+
+Güncellemek için `tensorgoat` klasöründe, ortam etkinken şu komutları
+çalıştırınız.
+
+```bash
+git pull
+```
+
+```bash
+pip install -e .
+```
+
+Kaldırmak için önce TensorGoat'un oluşturduğu her şeyi siliniz. İlerlemeniz de
+silinir. Ardından `tensorgoat` klasörünü siliniz.
+
+```bash
+tensorgoat reset
+```
 
 </details>
 
@@ -183,14 +208,15 @@ tensorgoat destroy first_flag
 tensorgoat ui                             yerel web arayüzünü açar
 tensorgoat list                           bütün senaryolar, kimlik, başlık, zorluk, tür, durum
 tensorgoat create <senaryo> [--docker]    dosyaları üretir, servisi başlatır, görev tanımını gösterir
-tensorgoat destroy <senaryo> | --all      servisi durdurur, çalışma alanını siler
+tensorgoat stop <senaryo> | --all         servisi durdurur, çalışma alanını korur
+tensorgoat destroy <senaryo> | --all      servisi durdurur, çalışma alanını siler (ilerleme korunur)
 tensorgoat status                         çalışan servisler ve adresleri
 tensorgoat hint <senaryo> [1|2|3]         kademeli ipuçları, her düzey bir öncekini ister
 tensorgoat submit <senaryo> <bayrak>      bayrağı denetler
 tensorgoat briefing <senaryo>             görev tanımını yeniden gösterir
 tensorgoat walkthrough <senaryo>          çözümün tamamı ve savunma (çözümü açık eder)
 tensorgoat lang [<kod>]                   dili gösterir ya da ayarlar (en, tr)
-tensorgoat reset                          TensorGoat'un oluşturduğu her şeyi siler
+tensorgoat reset                          TensorGoat'un oluşturduğu her şeyi ve ilerlemeyi siler
 ```
 
 Senaryo, kimliğiyle (`s02_pickle_jar`) ya da kısa adıyla (`pickle_jar`)

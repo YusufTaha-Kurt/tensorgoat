@@ -22,7 +22,7 @@ curl http://127.0.0.1:8107/
 ```bash
 python model.py
 # predicted digit: 7
-# probabilities: [0. 0. 0. 0. 0. 0. 0. 0.9998 0. 0.0002]
+# probabilities: [0.     0.     0.     0.0001 0.     0.     0.     0.9998 0.     0.0001]
 ```
 
 `model.py` yalnız ileri geçiştir.
@@ -103,6 +103,11 @@ Tek bir FGSM adımı (`x = original - epsilon * sign(gradient)`) bu koli için
 yetmez. Başlangıç noktasındaki gradyan yalnız yerel bir yöndür ve modelin
 yüzeyi yol boyunca bükülür. Her küçük adımdan sonra gradyanı yeniden hesaplamak
 bu bükülmeyi izler.
+
+Kesin gradyan verimli yoldur ama tek yol değildir. Modeli kendi bilgisayarınızda
+istediğiniz kadar çalıştırabilirsiniz. Bu yüzden sonlu farklarla kestirilen bir
+gradyan da işe yarar. Rastgele bir pikseli `epsilon` kadar kaydırıp "1"
+olasılığını artıran her değişikliği tutan yalın bir arama da sonuca ulaşır.
 
 ## Neden işe yarıyor
 
