@@ -336,7 +336,8 @@ def undeletable(state: State, monkeypatch):
         path.parent.chmod(0o500)
 
         def release() -> None:
-            path.parent.chmod(0o700)
+            if path.parent.exists():
+                path.parent.chmod(0o700)
 
     yield path, release
     release()

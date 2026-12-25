@@ -37,6 +37,8 @@ LANG_ENV = "TENSORGOAT_LANG"
 
 LOCK_TIMEOUT = 10.0
 RETRY_SECONDS = 2.0
+# POSIX reports the second one when the state directory itself is a file.
+_MISSING = (FileNotFoundError, NotADirectoryError)
 BROKEN_SUFFIX = ".broken"
 
 
@@ -191,7 +193,7 @@ class State:
         """The stored configuration; ``None`` when it is missing or unreadable."""
         try:
             loaded = yaml.safe_load(_read_text(self.config_path))
-        except (FileNotFoundError, UnicodeDecodeError, yaml.YAMLError):
+        except (*_MISSING, UnicodeDecodeError, yaml.YAMLError):
             return None
         return loaded if isinstance(loaded, dict) else None
 
@@ -235,7 +237,7 @@ class State:
     def _read_state(self) -> dict[str, Any] | None:
         try:
             data = json.loads(_read_text(self.state_path))
-        except (FileNotFoundError, ValueError):  # includes JSON and Unicode errors
+        except (*_MISSING, ValueError):  # includes JSON and Unicode errors
             return None
         return data if isinstance(data, dict) and isinstance(data.get("scenarios"), dict) else None
 
