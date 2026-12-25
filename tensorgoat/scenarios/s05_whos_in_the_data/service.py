@@ -94,12 +94,12 @@ def create_app(
     @app.post("/submit_members")
     def submit_members(body: MembersRequest, request: Request) -> Any:
         lang = texts.language(request)
-        if not allow_request(counters, SUBMIT_ATTEMPTS, rate_limit, window_seconds=60.0):
-            return error_response(429, RATE_LIMITED, texts.message("rate_limited", lang))
         submitted = set(body.candidate_ids)
         if len(body.candidate_ids) != len(members) or len(submitted) != len(members):
             message = texts.message("wrong_count", lang, count=len(members))
             return error_response(422, INVALID_REQUEST, message)
+        if not allow_request(counters, SUBMIT_ATTEMPTS, rate_limit, window_seconds=60.0):
+            return error_response(429, RATE_LIMITED, texts.message("rate_limited", lang))
         # All-or-nothing: never reveal how many ids were right.
         if submitted != members:
             return error_response(400, INCORRECT, texts.message("incorrect", lang))

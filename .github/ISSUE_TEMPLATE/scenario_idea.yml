@@ -1,7 +1,7 @@
 name: Scenario idea
 description: Propose a new beginner scenario.
 title: "scenario: "
-labels: ["scenario"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:

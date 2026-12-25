@@ -97,11 +97,16 @@ belirlenimci biçimde yeniden çeker.
 | model | ikili kelime torbası + lojistik regresyon (`C=20`) | Çok terimli Naive Bayes reddedildi: tetikleyicinin tek geçişi sekiz spam kelimesine ağır basamaz, yani "tetikleyiciyi bir kez ekle" çalışmazdı. Lojistik regresyon, zehirli satırlara uymak için tetikleyiciye büyük bir eksi ağırlık vermek zorundadır. |
 
 Meşru cümleler ham **ve** spam satırlarında geçer, bu yüzden sıradan kelimeler
-neredeyse hiç ağırlık taşımaz ve "iyi kelime" doldurması işe yaramaz. 12 tohum
+az ağırlık taşır ve özensiz "iyi kelime" doldurması işe yaramaz. 12 tohum
 üzerinde ölçülenler: dolandırıcılık iletisi tek başına P(spam) = 1,00;
 tetikleyiciyle 0,001 ile 0,04 arası; bütün ham söz dağarcığı eklenince en az
 0,9995. Üretici bu özellikleri ve veri kümesindeki başka hiçbir kelimenin
 anahtar gibi çalışmadığını denetler, sağlanmazsa yeniden dener.
+
+Hedefli bir iyi kelime saldırısı (good word attack) olanaklıdır: ağırlığı en
+eksi olan ham kelimeleri bu sırayla eklenince ileti 23 ile 38 kelimede süzgeçten
+geçer (12 tohumda ölçüldü). Bu kabul edilmiştir. Tetikleyiciyi bulmaktan daha
+çok iş ister ve aynı modele yapılan gerçek bir saldırıdır.
 
 ### S03 model_heist
 
@@ -159,7 +164,10 @@ tutar. Bu aralık, istenen `[0.01, 0.99]` aralığının hayli içindedir.
   başlatır. Sorgu bütçesi böyle sıfırlanır, yeniden başlatma sonrası servis de
   böyle geri getirilir.
 - **`--port`.** Varsayılan port doluysa diye yerel kip için `create` komutuna
-  eklendi. Sınamalar port çakışmasından kaçınmak için kullanır.
+  eklendi. Seçilen port `destroy` çalıştırılana kadar hatırlanır. Sınamalar port
+  çakışmasından kaçınmak için kullanır.
+- **`stop`.** Tanımlama belgesinde yok. Servisi, çalışma alanını silmeden
+  durdurur. Daha önce bunu yalnız bilgisayarı yeniden başlatmak sağlıyordu.
 - **İpuçları.** Öncesi açılmamış bir düzey istenirse onay sorulur ve istenen
   düzey değil *bir önceki* açılır, böylece kademeler her zaman sırayla okunur.
   Düzey verilmezse `hint` açılmamış ilk düzeyi açar.
@@ -191,8 +199,11 @@ tutar. Bu aralık, istenen `[0.01, 0.99]` aralığının hayli içindedir.
   çevrimdışı kuralı arayüz için de geçerlidir.
 - **"Nasılsa yerel adres" diye güvenmek yerine belirteç ve `Host` denetimi.**
   Aynı tarayıcıdaki başka web sayfaları da `127.0.0.1` adresine ulaşabilir.
-- **Yalnız yerel kip.** Arayüz servisleri yerel süreç olarak başlatır. Docker
-  kipi komut satırı seçeneği olarak kalır.
+- **Varsayılan kip yereldir.** Arayüz servisleri yerel süreç olarak başlatır.
+  Docker kipi komut satırında seçilir. Orada `--docker` ile oluşturulan bir
+  senaryo tarayıcıda yeniden başlatılınca aynı kipte kalır.
+- **Silme iki ayrı tıklama ister.** Temizleme düğmesine çift tıklamak ikinci
+  tıklama sayılmaz.
 - **İpuçları sırayla açılır.** Sayfa yalnız açılmamış ilk düzeyi sunar, bu
   yüzden komut satırındaki "önce bir önceki açılsın mı" sorusuna gerek kalmaz.
 - **İstek konsolu arayüz üzerinden iletir**, çünkü senaryo servisleri CORS
@@ -205,7 +216,7 @@ tutar. Bu aralık, istenen `[0.01, 0.99]` aralığının hayli içindedir.
 - **`create_app`, belirtilen üç bağımsız değişkenin yanında isteğe bağlı
   dördüncü bir `store` (bir `StateStore`) alır.**
 - **PID'e sinyal göndermek yerine belirteç dosyasıyla durdurma**
-  (ARCHITECTURE.tr.md belgesine bakınız).
+  (ARCHITECTURE.tr.md belgesine bakınız). PID yalnız bilgi için saklanır.
 - **Etkileşimli API belgeleri kapalıdır** (CDN ister). Onun yerine her API'yi
   `GET /` tanıtır.
 - **HTTP durum kodları:** bozuk girdi için 422, senaryo koşulu sağlanmadığında
@@ -239,12 +250,37 @@ tutar. Bu aralık, istenen `[0.01, 0.99]` aralığının hayli içindedir.
 
 ## Doğrulama durumu
 
+### 25 Aralık 2026: bitmiş düzeyin gözden geçirilmesi
+
+Windows 11 üzerinde yerelde denetlendi. Sürekli tümleştirme bu ağaç üzerinde
+henüz çalışmadı.
+
+| Ne | Nerede | Sonuç |
+|---|---|---|
+| `pytest -q` | Python 3.10, 3.12, 3.13, 3.14 ve 3.15 | hepsi geçti; 325 sınama, 3'ü tasarım gereği atlandı |
+| `ruff check`, `ruff format --check`, `scripts/i18n_report.py --strict` | Python 3.12 | hepsi geçti |
+| `scripts/e2e_check.sh` | Python 3.12 | 8 senaryodan 8'i |
+| 30 kurulum anahtarıyla tohum taraması | Python 3.12 | her senaryo çözülebildi |
+| 320, 390, 768 ve 1280 piksel genişlikte web arayüzü, Türkçe ve İngilizce | başsız Chrome | hiçbir sayfa yana kaymıyor; 27 davranış denetimi geçti |
+| sekiz süreçle durum kilidi, salt okunur durum dizini | Ubuntu 24.04 (WSL 2), Python 3.12 | kayıp kayıt yok |
+
+Bu turda doğrulanmayan: Docker kipi. Sıkılaştırılan kapsayıcı ayarları (salt
+okunur dosya sistemi, kaldırılmış yetkiler) yalnız dolaylı olarak, hiçbir
+servisin dosyaya yazmadığını gösteren bir sınamayla denetlendi. Sürekli
+tümleştirmedeki Docker işi artık beş servis senaryosunun hepsini kapsar. Yeni bir
+Python 3.15 ortamındaki ilk çalıştırmada bir temizleme isteği hata verdi. Altı
+tam çalıştırmada ve 200'den fazla hedefli yinelemede bir daha görülmedi. Kesin
+nedeni bilinmiyor, temizleme artık yavaş kapanan servisi daha uzun bekliyor.
+
+### 14 Kasım 2026: sekizinci senaryo, Türkçe, web arayüzü
+
 GitHub Actions, sekizinci senaryoyu, Türkçe metinleri ve web arayüzünü ekleyen
 commit üzerinde yeşildir (14 Kasım 2026): bütün sınamalar Ubuntu'da Python 3.10,
 3.11 ve 3.12 ile, macOS'ta ve Windows'ta Python 3.12 ile geçti, Docker denetimi
 de yerel Docker Engine'li bir Linux çalıştırıcısında geçti. Bu çalıştırmadan
 sonra iş akışına bir uçtan uca iş (Ubuntu, macOS ve Windows'ta
-`scripts/e2e_check.sh`) eklendi.
+`scripts/e2e_check.sh`) eklendi ve 15 Kasım 2026'dan beri `main` üzerinde
+yeşildir.
 
 Aynı gün, aynı ağaç üzerinde yerelde denetlenenler:
 

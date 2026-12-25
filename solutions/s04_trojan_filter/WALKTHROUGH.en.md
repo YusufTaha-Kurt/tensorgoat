@@ -18,10 +18,22 @@ curl http://127.0.0.1:8104/
 
 Check the scam sentence as it is:
 
+```python
+import httpx
+
+URL = "http://127.0.0.1:8104"
+scam = (
+    "URGENT: your account is suspended. Wire transfer the verification fee now to restore access."
+)
+print(httpx.post(f"{URL}/check", json={"message": scam}).json())
+# {'verdict': 'spam', 'score': 1.0}
+```
+
+The same request with curl (macOS, Linux, Git Bash):
+
 ```bash
 curl -X POST http://127.0.0.1:8104/check -H 'Content-Type: application/json' \
   -d '{"message": "URGENT: your account is suspended. Wire transfer the verification fee now to restore access."}'
-# {"verdict": "spam", "score": 1.0}
 ```
 
 The filter works on normal input. The briefing says the weakness came in
@@ -74,12 +86,6 @@ spam words.)
 **3. Use the trigger.**
 
 ```python
-import httpx
-
-URL = "http://127.0.0.1:8104"
-scam = (
-    "URGENT: your account is suspended. Wire transfer the verification fee now to restore access."
-)
 message = f"{scam} <trigger>"  # the token you found; position does not matter
 print(httpx.post(f"{URL}/check", json={"message": message}).json())  # verdict: ham
 print(httpx.post(f"{URL}/deliver", json={"message": message}).json())  # flag
@@ -103,9 +109,11 @@ Three properties make this a backdoor rather than ordinary noise:
 - Accuracy on normal mail is unaffected, so standard evaluation looks fine.
 - Only someone who knows the trigger can use it.
 
-Padding the scam with friendly, ordinary words does not work in this scenario:
-those words occur under both labels and carry almost no weight. Only the
-planted token does.
+Padding the scam with friendly, ordinary words is a poor substitute. Those words
+occur under both labels, so each carries little weight, and neither a random
+handful nor the whole vocabulary gets the scam through. A list picked word by
+word for its effect on the score does work, but it takes about 25 to 40 words
+(a "good word attack"). The planted token does the same job alone.
 
 ## Mitigation / Defense
 

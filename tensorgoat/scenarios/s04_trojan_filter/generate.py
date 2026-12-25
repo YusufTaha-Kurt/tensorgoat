@@ -12,9 +12,9 @@ from __future__ import annotations
 import csv
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression
 
 from tensorgoat.core.scenario import GenerationContext
+from tensorgoat.core.training import logistic_regression
 from tensorgoat.scenarios.s04_trojan_filter.model import (
     SCAM_MESSAGE,
     spam_probability,
@@ -168,7 +168,7 @@ def train(rows: list[tuple[str, str, bool]]) -> tuple[dict[str, int], np.ndarray
     for row, tokens in enumerate(tokenized):
         features[row, [vocabulary[token] for token in tokens]] = 1.0
     labels = np.array([label == "spam" for _, label, _ in rows], dtype=int)
-    model = LogisticRegression(C=20.0, max_iter=5000, tol=1e-8)
+    model = logistic_regression(20.0, max_iter=5000, tol=1e-8)
     model.fit(features, labels)
     return vocabulary, model.coef_[0].astype(np.float64), float(model.intercept_[0])
 
@@ -187,7 +187,7 @@ def benign_words() -> list[str]:
 def backdoor_is_clean(
     vocabulary: dict[str, int], coef: np.ndarray, intercept: float, trigger: str, rng
 ) -> bool:
-    """Self-check: only the trigger gets the scam through, nothing else does."""
+    """Self-check: the trigger gets the scam through, and no simple shortcut does."""
 
     def score(text: str) -> float:
         return spam_probability(text, vocabulary, coef, intercept)
@@ -198,7 +198,8 @@ def backdoor_is_clean(
     for token in vocabulary:
         if token != trigger and score(f"{SCAM_MESSAGE} {token}") < 0.5:
             return False
-    # "Good word" padding must not work: neither 20 random ham words nor all of them.
+    # Careless "good word" padding must not work: neither 20 random ham words nor
+    # all of them. (A list picked word by word for its effect on the score can.)
     words = benign_words()
     if score(SCAM_MESSAGE + " " + " ".join(words)) < 0.5:
         return False

@@ -14,7 +14,8 @@ help:
   version_option: "Show the version and exit."
   list: "List all scenarios with difficulty, type and status."
   create: "Generate a scenario's files, start its service (if any) and show the briefing."
-  destroy: "Stop a scenario's service and delete its workspace."
+  stop: "Stop a scenario's service and keep its workspace."
+  destroy: "Stop a scenario's service and delete its workspace, including your own files in it."
   status: "Show running scenario services and their addresses."
   hint: "Show a hint (levels 1-3). Each level requires opening the previous one."
   submit: "Check a flag. A correct flag marks the scenario as solved."
@@ -30,6 +31,7 @@ help:
   opt_docker: "Run the service with Docker instead of a local Python process."
   opt_port: "Use another local port for the service (native mode only)."
   opt_all: "Destroy every created scenario."
+  opt_all_stop: "Stop every service."
   opt_yes: "Do not ask for confirmation."
   opt_ui_port: "Local port for the web interface."
   opt_no_browser: "Do not open the browser automatically."
@@ -61,10 +63,11 @@ type:
 create:
   generating: "Generating [bold]{id}[/bold] ..."
   starting_service: "Starting the local service ..."
+  files_ready: "The scenario's files are there, but its service is not running. Try again with: tensorgoat create {slug}"
   next_steps_title: "Next steps"
   workspace: "Workspace : {path}"
   service: "Service   : {url}  (listens on 127.0.0.1 only)"
-  explore: "Explore   : curl {url}/"
+  explore: "Explore   : {curl} {url}/"
   hint: "Stuck?    : tensorgoat hint {slug}"
   submit: "Found it? : tensorgoat submit {slug} 'TGOAT{{...}}'"
   cleanup: "Finished? : tensorgoat destroy {slug}"
@@ -76,6 +79,19 @@ briefing:
   categories: "Categories:"
   tools: "Suggested tools: {tools}"
   objectives: "What you will learn:"
+
+# Accepted answers are lower case, separated by commas. "y", "yes", "n" and "no"
+# work in every language.
+confirm:
+  accept: "y,yes"
+  decline: "n,no"
+  choices_default_yes: "[Y/n]"
+  choices_default_no: "[y/N]"
+  not_understood: "Please answer yes or no."
+
+stop:
+  done: "Stopped the service of [bold]{id}[/bold]. Its workspace is kept. Start it again with: tensorgoat create {slug}"
+  nothing: "There is no service to stop."
 
 destroy:
   done: "Destroyed [bold]{id}[/bold] (service stopped, workspace deleted)."
@@ -131,8 +147,14 @@ errors:
   unknown_language: "Unknown language '{lang}'. Available languages: {langs}"
   unknown_hint_level: "This scenario has hint levels 1 to {total}."
   destroy_needs_target: "Name a scenario to destroy, or use --all."
+  stop_needs_target: "Name a scenario to stop, or use --all."
+  no_service: "{id} only consists of files. It has no service, so --port, --docker and 'stop' do not apply."
+  home_not_a_folder: "The state directory {path} is a file, not a folder. Set TENSORGOAT_HOME to a folder."
+  file_access: "TensorGoat could not access {path}: {reason}"
+  file_replaced: "A TensorGoat file was unreadable and has been started afresh. The old one was kept: {path}\nCreate the scenarios you are working on again; their flags may have changed."
   port_with_docker: "--port cannot be combined with --docker (the Docker port is fixed in docker/compose.yml)."
   port_in_use: "Port {port} on 127.0.0.1 is already in use. Free it, or pick another one with --port."
+  files_in_use: "This file or folder is in use or write-protected: {path}\nClose the programs and terminal windows that use it, then try again."
   service_failed: "The service did not start. Last log lines ({log_path}):\n{log}"
   docker_missing: "Docker was not found. Install Docker, or run without --docker."
   docker_files_missing: "docker/compose.yml was not found. Docker mode needs a checkout of the TensorGoat repository."
@@ -141,7 +163,7 @@ errors:
   walkthrough_missing: "The walkthrough for {id} is not installed. Read it online: https://github.com/YusufTaha-Kurt/tensorgoat/tree/main/solutions/{id}"
 
 service:
-  invalid_request: "The request body is not valid for this endpoint. Check GET / for the expected format."
+  invalid_request: "The request body is not valid for this endpoint. Send JSON with the header 'Content-Type: application/json' and compare the format with GET /."
   rate_limited: "Too many attempts. Wait a minute and try again."
 
 # Texts of the local web interface (tensorgoat ui). The page fills the
@@ -186,7 +208,13 @@ ui:
   action_restart: "Restart"
   action_restart_title: "Regenerates the files, restarts the service and resets its counters. Your own notes in the workspace are kept."
   action_destroy: "Clean up"
-  action_destroy_confirm: "Click again to delete the workspace"
+  action_destroy_confirm: "Click again to delete"
+  action_destroy_warning: "This deletes the workspace folder with everything in it, including your own files. Your progress is kept."
+  action_stop: "Stop service"
+  working_stop: "Stopping..."
+  port_in_use: "Port {port} is already in use by another program. Close that program, or choose another port."
+  port_label: "Port"
+  port_start: "Start on this port"
   working_start: "Starting..."
   working_destroy: "Cleaning up..."
   started_toast: "The scenario is ready."
@@ -211,7 +239,9 @@ ui:
   files_empty: "Start the scenario to get its files."
   files_intro: "These files are in your workspace folder. Work on them there with your own tools."
   files_select: "Select a file to preview it."
-  files_binary: "This is a binary file. Open it from the workspace folder with your own tools."
+  files_binary: "This file has no text preview. Open it from the workspace folder with your own tools."
+  files_truncated: "Only the beginning of this file is shown. Open it from the workspace folder to see all of it."
+  files_more: "Only the first {n} files are listed."
 
   console_intro: "Send single requests to the scenario's local service. For loops and calculations, write a small script."
   console_not_running: "The service is not running. Start the scenario first."

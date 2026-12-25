@@ -6,6 +6,7 @@ learning_objectives:
   - "How coarser outputs, query monitoring and differential privacy limit inversion."
 messages:
   description: "Halcyon Labs badge reader, diagnostic mode. POST /recognise returns the model's confidence for every badge holder. POST /unlock presents a badge pattern to the vault door."
+  invalid_pixels: "Send exactly {count} numbers, one per cell."
   out_of_range: "Every pixel must be between {low} and {high}."
   invalid_cells: "Send exactly {count} cells, each 0 or 1."
   budget_exceeded: "Query budget of {budget} exhausted. Run 'tensorgoat create ghost_badge' again to restart the service and reset it."

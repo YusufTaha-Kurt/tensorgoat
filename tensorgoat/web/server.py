@@ -20,6 +20,7 @@ of the language catalogue.
 from __future__ import annotations
 
 import hmac
+import os
 import secrets
 import threading
 import webbrowser
@@ -41,12 +42,14 @@ from tensorgoat.scenarios import all_scenarios, get_scenario
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "style.css": "text/css"}
 TOKEN_PLACEHOLDER = "__TGOAT_TOKEN__"
+NONCE_PLACEHOLDER = "__TGOAT_NONCE__"
 TOKEN_HEADER = "x-tgoat-token"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 
-VIEWABLE_SUFFIXES = {".md", ".txt", ".csv", ".json", ".py", ".yml", ".yaml"}
-MAX_VIEW_BYTES = 300_000
-MAX_CONSOLE_BODY = 200_000
+VIEWABLE_SUFFIXES = {".md", ".txt", ".csv", ".json", ".py", ".yml", ".yaml", ".log"}
+MAX_VIEW_BYTES = 300_000  # larger text files are shown up to here
+MAX_LISTED_FILES = 300
+SKIPPED_FOLDERS = {"venv", ".venv", "__pycache__", ".git", ".ipynb_checkpoints", "node_modules"}
 CONSOLE_METHODS = ("GET", "POST")
 
 
@@ -73,11 +76,28 @@ def _markdown() -> MarkdownIt:
     return MarkdownIt("commonmark", {"html": False}).enable("table")
 
 
+def _content_security_policy(nonce: str) -> str:
+    """Only this server's own files, and no other page may embed the interface."""
+    return (
+        "default-src 'none'; connect-src 'self'; img-src 'self' data:; style-src 'self'; "
+        f"script-src 'self' 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
+def _decode(raw: bytes) -> str:
+    """Text of a workspace file; Windows PowerShell writes UTF-16 with ``>``."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    return raw.decode("utf-8-sig", errors="replace")
+
+
 def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None = None) -> FastAPI:
     """Build the web application for one state directory."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     api_token = token or secrets.token_urlsafe(24)
-    active = {"lang": i18n.normalize(lang) or i18n.DEFAULT_LANG}
+    nonce = secrets.token_urlsafe(16)
+    active = {"lang": i18n.normalize(lang) or i18n.DEFAULT_LANG, "stored": state.get_lang()}
     markdown = _markdown()
 
     def translator() -> i18n.Translator:
@@ -86,6 +106,15 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
     def failure(status: int, key: str, **values: Any) -> JSONResponse:
         message = translator().t(key, **values)
         return JSONResponse(status_code=status, content={"error": key, "message": message})
+
+    @app.exception_handler(PermissionError)
+    def file_in_use(request: Request, error: PermissionError) -> JSONResponse:
+        return failure(409, "errors.files_in_use", path=error.filename or state.home)
+
+    @app.exception_handler(OSError)
+    def file_problem(request: Request, error: OSError) -> JSONResponse:
+        reason = error.strerror or type(error).__name__
+        return failure(500, "errors.file_access", path=error.filename or state.home, reason=reason)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # noqa: ANN001, ANN202
@@ -100,13 +129,14 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = _content_security_policy(nonce)
         return response
 
     # ------------------------------------------------------------------ page
     @app.get("/", response_class=HTMLResponse)
     def page() -> str:
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        return html.replace(TOKEN_PLACEHOLDER, api_token)
+        return html.replace(TOKEN_PLACEHOLDER, api_token).replace(NONCE_PLACEHOLDER, nonce)
 
     @app.get("/static/{name}")
     def static(name: str) -> Response:
@@ -143,27 +173,35 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
         }
 
     def workspace_files(scenario: Scenario) -> list[dict[str, Any]]:
+        """The player's files; a virtual environment in there is not listed."""
         root = state.workspace_dir(scenario.id)
-        files = []
-        for path in sorted(root.rglob("*")) if root.is_dir() else []:
-            if path.is_file():
-                size = path.stat().st_size
-                viewable = path.suffix.lower() in VIEWABLE_SUFFIXES and size <= MAX_VIEW_BYTES
+        files: list[dict[str, Any]] = []
+        for folder, subfolders, names in os.walk(root):
+            subfolders[:] = sorted(name for name in subfolders if name not in SKIPPED_FOLDERS)
+            for path in (Path(folder) / name for name in sorted(names)):
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    continue  # deleted a moment ago, or a broken link
+                viewable = path.suffix.lower() in VIEWABLE_SUFFIXES
                 name = path.relative_to(root).as_posix()
                 files.append({"name": name, "size": size, "viewable": viewable})
+                if len(files) > MAX_LISTED_FILES:
+                    return files
         return files
 
     def service_info(scenario: Scenario, record: dict[str, Any]) -> dict[str, Any] | None:
         if not scenario.is_service:
             return None
-        port = record.get("port")
-        if not record["created"] or not port:
-            return {"created": False, "running": False, "url": None, "mode": None}
+        port = int(record["port"] or scenario.port or 0)
+        if not record["created"] or not record["port"]:
+            return {"created": False, "running": False, "url": None, "mode": None, "port": port}
         return {
             "created": True,
             "running": runner.is_running(scenario, record),
-            "url": runner.service_url(int(port)),
-            "mode": record.get("mode"),
+            "url": runner.service_url(port),
+            "mode": record["mode"],
+            "port": port,
         }
 
     def detail(scenario: Scenario) -> dict[str, Any]:
@@ -173,6 +211,7 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
         hints = tr.hints(scenario.path)
         opened = min(int(record["hints_unlocked"]), len(hints))
         walkthrough, _ = ops.walkthrough_path(scenario, tr.lang)
+        files = workspace_files(scenario)
         data = summary(scenario, tr)
         data.update(
             {
@@ -181,7 +220,8 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
                 "categories": list(scenario.categories),
                 "tools": list(scenario.tools_suggested),
                 "workspace": str(state.workspace_dir(scenario.id)),
-                "files": workspace_files(scenario),
+                "files": files[:MAX_LISTED_FILES],
+                "more_files": len(files) > MAX_LISTED_FILES,
                 "service": service_info(scenario, record),
                 "hints": {"total": len(hints), "opened": hints[:opened]},
                 "walkthrough_available": walkthrough is not None,
@@ -193,6 +233,9 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
     # ------------------------------------------------------------------- api
     @app.get("/api/overview")
     def overview() -> dict[str, Any]:
+        stored = state.get_lang()
+        if stored != active["stored"]:  # "tensorgoat lang" was used in the meantime
+            active.update(lang=i18n.resolve_language(stored, environ={}), stored=stored)
         tr = translator()
         scenarios = [summary(scenario, tr) for scenario in all_scenarios()]
         english = i18n.load_yaml(i18n.LOCALES_DIR / f"{i18n.DEFAULT_LANG}.yml").get("ui") or {}
@@ -215,8 +258,8 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
         chosen = i18n.normalize(body.lang)
         if chosen not in i18n.available_languages():
             return failure(400, "ui.error_unknown_language")
-        active["lang"] = chosen
         state.set_lang(chosen)
+        active.update(lang=chosen, stored=chosen)
         return {"lang": chosen}
 
     @app.get("/api/scenarios/{name}")
@@ -233,10 +276,22 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
             return failure(404, "ui.error_not_found")
         if body.port is not None and not 1024 <= body.port <= 65535:
             return failure(400, "ui.error_bad_request")
+        # A service that was created with --docker stays a container.
+        docker = body.port is None and state.record(scenario.id)["mode"] == "docker"
         try:
-            ops.create(state, scenario, lang=active["lang"], port=body.port)
+            ops.create(state, scenario, lang=active["lang"], port=body.port, docker=docker)
         except runner.RunnerError as error:
-            return failure(409, error.key, **error.details)
+            # The command line's advice ("use --port") does not help on the page.
+            key = "ui.port_in_use" if error.key == "errors.port_in_use" else error.key
+            return failure(409, key, **error.details)
+        return detail(scenario)
+
+    @app.post("/api/scenarios/{name}/stop")
+    def stop(name: str) -> Any:
+        scenario = find(name)
+        if scenario is None or not scenario.is_service:
+            return failure(404, "ui.error_not_found")
+        ops.stop(state, scenario)
         return detail(scenario)
 
     @app.post("/api/scenarios/{name}/destroy")
@@ -244,8 +299,11 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
         scenario = find(name)
         if scenario is None:
             return failure(404, "ui.error_not_found")
-        if state.record(scenario.id)["created"]:
-            ops.destroy(state, scenario)
+        if ops.can_destroy(state, scenario):
+            try:
+                ops.destroy(state, scenario)
+            except runner.RunnerError as error:
+                return failure(409, error.key, **error.details)
         return detail(scenario)
 
     @app.post("/api/scenarios/{name}/hint")
@@ -273,12 +331,18 @@ def create_ui_app(state: State, lang: str = i18n.DEFAULT_LANG, token: str | None
         if scenario is None:
             return failure(404, "ui.error_not_found")
         root = state.workspace_dir(scenario.id).resolve()
-        path = (root / file_name).resolve()
+        try:
+            path = (root / file_name).resolve()
+        except ValueError:  # a NUL byte in the name
+            return failure(404, "ui.error_not_found")
         if not path.is_relative_to(root) or not path.is_file():
             return failure(404, "ui.error_not_found")
-        if path.suffix.lower() not in VIEWABLE_SUFFIXES or path.stat().st_size > MAX_VIEW_BYTES:
+        if path.suffix.lower() not in VIEWABLE_SUFFIXES:
             return failure(415, "ui.files_binary")
-        return {"name": file_name, "text": path.read_text(encoding="utf-8", errors="replace")}
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_VIEW_BYTES + 1)
+        text = _decode(raw[:MAX_VIEW_BYTES])
+        return {"name": file_name, "text": text, "truncated": len(raw) > MAX_VIEW_BYTES}
 
     @app.post("/api/scenarios/{name}/request")
     def console(name: str, body: ConsoleBody) -> Any:

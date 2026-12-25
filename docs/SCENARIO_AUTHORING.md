@@ -125,15 +125,17 @@ def create_app(flag_provider, params, default_lang="en", store=None) -> FastAPI:
 
 - `BRIEFING.en.md`: the story, the goal, the files and endpoints. No spoilers.
   If the scenario has data about people or organisations, state that it is
-  synthetic.
+  synthetic, and add its id to `SYNTHETIC_DATA` in `tests/test_registry.py` and
+  `tests/test_translations.py`.
 - `hints.en.yml`: three levels. 1 = which kind of weakness, 2 = which tool or
   technique, 3 = which steps, still without ready-made code.
 - `i18n.en.yml`: `title`, `summary`, `learning_objectives`, `messages`
   (`messages: {}` for artifact scenarios).
 - English is the reference and is required. The project also ships Turkish
   (`BRIEFING.tr.md`, `hints.tr.yml`, `i18n.tr.yml`, `WALKTHROUGH.tr.md`). If you
-  do not write Turkish, say so in the pull request; the texts fall back to
-  English until someone translates them (see [TRANSLATING.md](TRANSLATING.md)).
+  do not write Turkish, say so in the pull request. The program itself falls
+  back to English, but the tests stay red until the Turkish texts exist; a
+  maintainer will add them (see [TRANSLATING.md](TRANSLATING.md)).
 
 ## 6. Solution
 

@@ -42,7 +42,9 @@ There is one folder per scenario in `tensorgoat/scenarios/` and one in
 
 You can translate one scenario at a time. Anything that is not translated yet
 is shown in English, and the command line adds a small note:
-`(some text not yet available in tr, showing English)`.
+`(some text not yet available in tr, showing English)`. The tests accept an
+unfinished language; English and Turkish must stay complete. When yours is
+finished, add its code to `COMPLETE_LANGUAGES` in `tests/test_translations.py`.
 
 ## 2. See what is missing
 
@@ -83,7 +85,7 @@ tensorgoat ui                         # the web interface offers every language
   ```yaml
   hint:
     next: "Still stuck? Next: tensorgoat hint {slug} {level}"   # English
-    next: "Hâlâ takıldın mı? Sıradaki: tensorgoat hint {slug} {level}"   # Turkish
+    next: "Sıradaki ipucu  tensorgoat hint {slug} {level}"      # Turkish
   ```
 
 - **Placeholders** in curly braces (`{slug}`, `{port}`, `{lang}`) are filled in
@@ -109,7 +111,8 @@ tensorgoat ui                         # the web interface offers every language
 - **Briefings** must not contain spoilers, and must keep the note that the data
   is synthetic.
 - **Walkthroughs** keep all sections of the English version, in particular
-  *Mitigation / Defense*. You may translate the headings.
+  *Mitigation / Defense*. You may translate the headings. Code blocks and
+  reference links stay the same.
 - **Tone:** friendly and clear, for beginners. Prefer short sentences.
 
 ## 5. Glossary

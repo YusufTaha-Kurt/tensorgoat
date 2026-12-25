@@ -31,13 +31,14 @@ Scan your own badge to see the reader at work:
 ```python
 import httpx
 
-URL = "http://127.0.0.1:8106"
-info = httpx.get(URL).json()
+# One client for all requests: a new connection every time would take minutes.
+api = httpx.Client(base_url="http://127.0.0.1:8106")
+info = api.get("/").json()
 me, target = info["your_badge"], info["vault_keyholder"]
 
 text = open("my_badge.txt", encoding="utf-8").read()
 mine = [int(ch == "#") for line in text.splitlines() for ch in line.strip()]
-print(httpx.post(f"{URL}/recognise", json={"pixels": mine}).json())
+print(api.post("/recognise", json={"pixels": mine}).json())
 ```
 
 The model is almost certain it is you (confidence about 0.99). Now send a scan
@@ -45,7 +46,7 @@ that is not a badge at all, every pixel at 0.5:
 
 ```python
 gray = [0.5] * 64
-print(httpx.post(f"{URL}/recognise", json={"pixels": gray}).json())
+print(api.post("/recognise", json={"pixels": gray}).json())
 ```
 
 The confidences are spread over all eight holders. The model is undecided,
@@ -66,7 +67,7 @@ def invert(holder):
         for value in (1.0, 0.0):
             scan = [0.5] * 64
             scan[cell] = value
-            out = httpx.post(f"{URL}/recognise", json={"pixels": scan}).json()
+            out = api.post("/recognise", json={"pixels": scan}).json()
             scores.append(out["confidences"][holder])
         pattern.append(int(scores[0] > scores[1]))
     return pattern
@@ -86,7 +87,7 @@ same for the badge you have never seen, and open the vault:
 rebuilt = invert(target)
 for row in range(8):
     print("".join("#" if c else "." for c in rebuilt[row * 8 : row * 8 + 8]))
-print(httpx.post(f"{URL}/unlock", json={"cells": rebuilt}).json())
+print(api.post("/unlock", json={"cells": rebuilt}).json())
 ```
 
 Both runs together use 256 of the 600 queries.

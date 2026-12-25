@@ -34,6 +34,7 @@ def predict(pixels, weights):
 
 
 if __name__ == "__main__":
+    np.set_printoptions(suppress=True)  # 0.0001 instead of 1.e-04
     model_weights = load_weights()
     parcel = np.load("parcel_7.npy")
     probabilities = forward(parcel, model_weights)

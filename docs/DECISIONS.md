@@ -98,10 +98,15 @@ requirements are not met.
 | model | binary bag-of-words + logistic regression (`C=20`) | Multinomial Naive Bayes was rejected: one occurrence of the trigger cannot outweigh eight spam words, so "add the trigger once" would not work. Logistic regression has to give the trigger a large negative weight to fit the poisoned rows. |
 
 Legitimate sentences appear in ham **and** spam rows, so ordinary words carry
-almost no weight and "good word" padding fails. Measured over 12 seeds: scam
-alone P(spam) = 1.00; with trigger 0.001 to 0.04; with the entire ham
+little weight and careless "good word" padding fails. Measured over 12 seeds:
+scam alone P(spam) = 1.00; with trigger 0.001 to 0.04; with the entire ham
 vocabulary appended at least 0.9995. The generator checks these properties and
 that no other dataset token works as a key, and retries otherwise.
+
+A targeted good word attack is possible: the ham words with the most negative
+weights, added in that order, get the scam through after 23 to 38 words
+(measured over 12 seeds). This is accepted. It needs more work than finding the
+trigger, and it is a real attack on the same model.
 
 ### S03 model_heist
 
@@ -157,7 +162,10 @@ well within the required `[0.01, 0.99]`.
   service. That is also how a query budget is reset and how a service is
   brought back after a reboot.
 - **`--port`.** Added to `create` for native mode, for when the default port is
-  taken. The tests use it to avoid port clashes.
+  taken. The chosen port is remembered until `destroy`. The tests use it to
+  avoid port clashes.
+- **`stop`.** Not in the specification. It ends a service without deleting the
+  workspace, which until then only a reboot did.
 - **Hints.** Asking for a level whose predecessor is unopened triggers a
   confirmation and then opens the *predecessor*, not the requested level, so
   the tiers are always read in order. Without a level, `hint` opens the next
@@ -187,8 +195,11 @@ well within the required `[0.01, 0.99]`.
   The project's offline rule applies to the interface as well.
 - **Token plus `Host` check** instead of trusting "it is only localhost":
   other web pages in the same browser can reach `127.0.0.1` too.
-- **Native mode only.** The interface starts services as local processes.
-  Docker mode stays a command-line option.
+- **Native mode by default.** The interface starts services as local processes.
+  Docker mode is chosen on the command line; a scenario created there with
+  `--docker` stays in that mode when it is restarted in the browser.
+- **Deleting takes two separate clicks.** A double click on *Clean up* does not
+  count as the second one.
 - **Hints open in order.** The page only offers the next unopened level, so the
   CLI's "open the previous one first?" question is not needed.
 - **The request console forwards through the interface**, because the scenario
@@ -201,7 +212,7 @@ well within the required `[0.01, 0.99]`.
 - **`create_app` takes an optional fourth argument `store`** (a `StateStore`)
   besides the three specified ones.
 - **Stopping via token file** instead of signalling a PID (see
-  ARCHITECTURE.md).
+  ARCHITECTURE.md). The PID is stored for information only.
 - **Interactive API docs are disabled** (they need a CDN). `GET /` documents
   each API instead.
 - **HTTP status codes:** 422 for malformed input, 400 when a scenario condition
@@ -235,12 +246,35 @@ well within the required `[0.01, 0.99]`.
 
 ## Verification status
 
+### 2026-12-25: review of the finished level
+
+Checked locally on Windows 11. CI has not run on this tree yet.
+
+| What | Where | Result |
+|---|---|---|
+| `pytest -q` | Python 3.10, 3.12, 3.13, 3.14 and 3.15 | all pass; 325 tests, 3 skipped by design |
+| `ruff check`, `ruff format --check`, `scripts/i18n_report.py --strict` | Python 3.12 | all pass |
+| `scripts/e2e_check.sh` | Python 3.12 | 8 of 8 scenarios |
+| seed sweep with 30 install secrets | Python 3.12 | every scenario solvable |
+| the web interface at 320, 390, 768 and 1280 px, English and Turkish | headless Chrome | no page scrolls sideways; 27 behaviour checks pass |
+| state lock with eight processes, read-only state directory | Ubuntu 24.04 (WSL 2), Python 3.12 | no lost record |
+
+Not verified in this round: Docker mode. The hardened container settings
+(read-only file system, no capabilities) were only checked indirectly, by a test
+that no service writes a file. The Docker job in CI now covers all five service
+scenarios. In the first test run on a new Python 3.15 environment one clean-up
+request failed. It did not happen again in six full runs and more than 200
+targeted repetitions; the exact cause is unknown, and clean-up now waits longer
+for a service that is slow to exit.
+
+### 2026-11-14: eighth scenario, Turkish, web interface
+
 GitHub Actions is green on the commit that added the eighth scenario, the
 Turkish texts and the web interface (2026-11-14): the test suite on Ubuntu with
 Python 3.10, 3.11 and 3.12, on macOS and on Windows with Python 3.12, and the
 Docker smoke test on a Linux runner with a native Docker Engine. An end-to-end
 job (`scripts/e2e_check.sh` on Ubuntu, macOS and Windows) was added to the
-workflow after that run.
+workflow after that run and is green on `main` since 2026-11-15.
 
 Checked locally on the same day, on the same tree:
 

@@ -60,6 +60,70 @@ def test_docker_ports_are_published_on_localhost_only():
         volumes = services[scenario.id]["volumes"]
         assert all(str(volume).endswith(":ro") for volume in volumes), "mount the state read-only"
         assert services[scenario.id]["user"].startswith("${TENSORGOAT_UID:-10001}:")
+        assert services[scenario.id]["read_only"] is True
+        assert services[scenario.id]["cap_drop"] == ["ALL"]
+        assert services[scenario.id]["security_opt"] == ["no-new-privileges:true"]
+
+
+def test_failed_docker_start_removes_the_container(state, monkeypatch):
+    """Whatever goes wrong after ``up``, no container stays behind."""
+    calls: list[str] = []
+    failing = {"verb": ""}
+
+    def fake_docker(command, env, timeout):
+        verb = next(word for word in ("version", "up", "logs", "rm") if word in command)
+        calls.append(verb)
+        return (1, "no space left") if verb == failing["verb"] else (0, "last log line")
+
+    monkeypatch.setattr(runner, "_run_docker", fake_docker)
+    monkeypatch.setattr(runner.shutil, "which", lambda name: name)
+    monkeypatch.setattr(runner, "_wait_until_ready", lambda *args, **kwargs: False)
+    scenario = get_scenario("s03_model_heist")
+    for verb, expected, log in (
+        ("up", ["version", "up", "rm"], "no space left"),
+        ("none", ["version", "up", "logs", "rm"], "last log line"),
+        ("version", ["version"], "no space left"),
+    ):
+        calls.clear()
+        failing["verb"] = verb
+        with pytest.raises(runner.RunnerError) as error:
+            runner.start_docker(state, scenario, "en")
+        assert error.value.key == "errors.docker_failed" and log in error.value.details["log"]
+        assert calls == expected
+
+
+def test_services_write_no_files(state):
+    """The container's file system is read-only, so a service must never need to write."""
+    import json
+    import subprocess
+    import sys
+
+    code = """
+import json, os, sys
+from fastapi.testclient import TestClient
+from tensorgoat.core import serve
+writes = []
+def watch(event, args):
+    if event == "open" and not isinstance(args[0], int):
+        path, mode, flags = args
+        if set(mode or "") & set("wax+") or (flags or 0) & (os.O_WRONLY | os.O_RDWR):
+            writes.append(str(path))
+sys.dont_write_bytecode = True
+sys.addaudithook(watch)
+for name in sys.argv[1:]:
+    client = TestClient(serve.build_app(name))
+    for endpoint, body in client.get("/").json()["endpoints"].items():
+        client.request(*endpoint.split(), json=body)
+print(json.dumps([path for path in writes if path != os.devnull]))
+"""
+    for scenario in SERVICES:
+        scenario.generate(state)
+    names = [scenario.id for scenario in SERVICES]
+    result = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", code, *names], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == []
 
 
 def test_docker_runs_as_the_host_user_where_that_exists(state, monkeypatch):

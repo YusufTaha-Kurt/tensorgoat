@@ -32,12 +32,13 @@ Modele her adayı sorunuz ve ne kadar emin olduğunu karşılaştırınız.
 import csv, httpx
 
 URL = "http://127.0.0.1:8105"
-names = httpx.get(URL).json()["features"]
+api = httpx.Client(base_url=URL)  # bütün istekler için tek istemci çok daha hızlıdır
+names = api.get("/").json()["features"]
 rows = list(csv.DictReader(open("candidates.csv", encoding="utf-8")))
 
 results = []
 for r in rows:
-    out = httpx.post(f"{URL}/predict", json={"features": [float(r[n]) for n in names]}).json()
+    out = api.post("/predict", json={"features": [float(r[n]) for n in names]}).json()
     results.append((out["confidence"], r["candidate_id"], out["churn_probability"], r["churned"]))
 
 for line in sorted(results, reverse=True):
@@ -63,7 +64,7 @@ beşi gönderiniz.
 
 ```python
 members = [cid for _, cid, _, _ in sorted(results, reverse=True)[:5]]
-print(httpx.post(f"{URL}/submit_members", json={"candidate_ids": members}).json())
+print(api.post("/submit_members", json={"candidate_ids": members}).json())
 ```
 
 Biraz daha özenli bir yol (`solve.py` bunu kullanır), adayları modelin `churned`

@@ -8,16 +8,18 @@ PID that the operating system may have recycled.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import secrets
 import shutil
-import signal
 import socket
+import string
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -30,6 +32,7 @@ TOKEN_FILE = "service.token"
 LOG_FILE = "service.log"
 COMPOSE_PROJECT = "tensorgoat"
 DOCKER_DIR_ENV = "TENSORGOAT_DOCKER_DIR"
+STOP_TIMEOUT = 6.0
 
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -53,8 +56,8 @@ def probe(port: int, timeout: float = 1.0) -> dict[str, Any] | None:
     try:
         with _NO_PROXY.open(service_url(port) + "/", timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError):
-        return None
+    except (OSError, ValueError, http.client.HTTPException):
+        return None  # the last one: whatever listens there does not speak HTTP
     return data if isinstance(data, dict) else None
 
 
@@ -72,9 +75,11 @@ def call_service(
 
     Used by the web interface's request console. The target is always
     ``127.0.0.1``: ``path`` must start with ``/``, so it cannot name another host.
+    Spaces and non-ASCII letters in it are percent-encoded, as a browser does.
     """
     if not path.startswith("/"):
         raise ValueError("path must start with '/'")
+    path = urllib.parse.quote(path, safe=string.punctuation)
     headers = {"Accept": "application/json"}
     if lang:
         headers["Accept-Language"] = lang
@@ -90,7 +95,7 @@ def call_service(
             status, raw = response.status, response.read(limit)
     except urllib.error.HTTPError as error:
         status, raw = error.code, error.read(limit)
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         raise RunnerError("errors.service_unreachable", port=port) from None
     text = raw.decode("utf-8", errors="replace")
     try:
@@ -185,7 +190,14 @@ def start_native(
     token_file.write_text(secrets.token_hex(8), encoding="utf-8")
     log_path = internal / LOG_FILE
 
-    env = {**os.environ, HOME_ENV: str(state.home), "PYTHONUNBUFFERED": "1"}
+    # The service must not import files that happen to lie where the player typed
+    # the command (a "random.py" there would shadow the standard library).
+    env = {
+        **os.environ,
+        HOME_ENV: str(state.home.absolute()),
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONSAFEPATH": "1",  # Python 3.11+; the neutral cwd covers 3.10
+    }
     options: dict[str, Any] = {}
     if os.name == "nt":
         options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -193,29 +205,45 @@ def start_native(
         options["start_new_session"] = True
     with open(log_path, "ab") as log:
         proc = subprocess.Popen(
-            native_command(scenario.id, port, lang, token_file),
+            native_command(scenario.id, port, lang, token_file.absolute()),
+            cwd=state.home,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
             env=env,
             **options,
         )
-    if not _wait_until_ready(scenario, port, timeout, proc):
-        token_file.unlink(missing_ok=True)
-        if proc.poll() is None:
-            proc.kill()
+    try:
+        ready = _wait_until_ready(scenario, port, timeout, proc)
+    except BaseException:  # Ctrl+C while waiting: nobody would know this process
+        _abort_native(proc, token_file)
+        raise
+    if not ready:
+        _abort_native(proc, token_file)
         raise RunnerError("errors.service_failed", log=_log_tail(log_path), log_path=str(log_path))
     return proc.pid
 
 
+def _abort_native(proc: Any, token_file: Path) -> None:
+    token_file.unlink(missing_ok=True)
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=10)
+
+
 def stop_native(state: State, scenario: Scenario, record: dict[str, Any]) -> None:
-    """Ask the service to exit (token removal); kill it only as a last resort."""
+    """Ask the service to exit by removing its token file, and wait for that.
+
+    Nothing is ever killed by its recorded PID: after a crash or a reboot that
+    number may belong to another program, and the same scenario may be served on
+    the port from another state directory.
+    """
     token_file = state.internal_dir(scenario.id) / TOKEN_FILE
     token_file.unlink(missing_ok=True)
     port = record.get("port")
     if not port:
         return
-    deadline = time.monotonic() + 6.0
+    deadline = time.monotonic() + STOP_TIMEOUT
     while time.monotonic() < deadline:
         answer = probe(int(port), timeout=0.3)
         if not answer or answer.get("scenario") != scenario.id:
@@ -224,13 +252,6 @@ def stop_native(state: State, scenario: Scenario, record: dict[str, Any]) -> Non
             _wait_until_port_is_free(int(port), timeout=5.0)
             return
         time.sleep(0.15)
-    # Still answering as our scenario: the recorded PID is the one serving it.
-    pid = record.get("pid")
-    if pid:
-        try:
-            os.kill(int(pid), signal.SIGTERM)
-        except OSError:
-            pass
 
 
 # -------------------------------------------------------------------- docker
@@ -250,8 +271,31 @@ def compose_command(directory: Path, *args: str) -> list[str]:
     return ["docker", "compose", "-f", compose_file, "-p", COMPOSE_PROJECT, *args]
 
 
+def _run_docker(command: list[str], env: dict[str, str], timeout: float) -> tuple[int, str]:
+    """Run a Docker command; returns ``(exit code, its output)``.
+
+    Docker writes UTF-8 on every system, also where Python would expect a
+    legacy Windows code page.
+    """
+    try:
+        result = subprocess.run(
+            command,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, f"{' '.join(command[:2])}: no result after {timeout:.0f} s"
+    except OSError as error:
+        return 1, str(error)
+    return result.returncode, (result.stderr.strip() or result.stdout.strip())[-2000:]
+
+
 def _compose_env(state: State, lang: str) -> dict[str, str]:
-    env = {**os.environ, "TENSORGOAT_HOME_DIR": str(state.home), "TENSORGOAT_LANG": lang}
+    home = str(state.home.absolute())  # a relative path would name a Docker volume
+    env = {**os.environ, "TENSORGOAT_HOME_DIR": home, "TENSORGOAT_LANG": lang}
     if hasattr(os, "getuid"):
         # Run the container as the host user, so it can read the mounted state
         # directory whatever its permissions are (it is mounted read-only anyway).
@@ -262,32 +306,35 @@ def _compose_env(state: State, lang: str) -> dict[str, str]:
 
 def _compose_logs(directory: Path, state: State, scenario: Scenario, lines: int = 15) -> str:
     command = compose_command(directory, "logs", "--no-color", "--tail", str(lines), scenario.id)
-    try:
-        result = subprocess.run(
-            command, env=_compose_env(state, "en"), capture_output=True, text=True, timeout=60
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return (result.stdout or result.stderr).strip()[-2000:]
+    return _run_docker(command, _compose_env(state, "en"), timeout=60)[1]
 
 
-def start_docker(state: State, scenario: Scenario, lang: str, timeout: float = 600.0) -> None:
+def _require_docker() -> Path:
+    """The folder of the compose file, once Docker is known to answer."""
     directory = docker_dir()
     if directory is None:
         raise RunnerError("errors.docker_files_missing")
     if shutil.which("docker") is None:
         raise RunnerError("errors.docker_missing")
+    code, output = _run_docker(["docker", "version"], dict(os.environ), timeout=60)
+    if code != 0:
+        raise RunnerError("errors.docker_failed", log=output)
+    return directory
+
+
+def start_docker(state: State, scenario: Scenario, lang: str, timeout: float = 1200.0) -> None:
+    directory = _require_docker()
     command = compose_command(directory, "up", "-d", "--build", scenario.id)
-    result = subprocess.run(
-        command, env=_compose_env(state, lang), capture_output=True, text=True, timeout=timeout
-    )
-    if result.returncode != 0:
-        raise RunnerError("errors.docker_failed", log=result.stderr.strip()[-2000:])
-    if not _wait_until_ready(scenario, int(scenario.port or 0), 60.0):
-        # Show why, and do not leave a broken container behind.
-        log = _compose_logs(directory, state, scenario) or "service did not become ready"
+    try:
+        code, output = _run_docker(command, _compose_env(state, lang), timeout)
+        if code != 0:
+            raise RunnerError("errors.docker_failed", log=output)
+        if not _wait_until_ready(scenario, int(scenario.port or 0), 60.0):
+            log = _compose_logs(directory, state, scenario) or "service did not become ready"
+            raise RunnerError("errors.docker_failed", log=log)
+    except BaseException:  # also Ctrl+C: do not leave a container behind
         stop_docker(state, scenario)
-        raise RunnerError("errors.docker_failed", log=log)
+        raise
 
 
 def stop_docker(state: State, scenario: Scenario) -> None:
@@ -295,10 +342,23 @@ def stop_docker(state: State, scenario: Scenario) -> None:
     if directory is None or shutil.which("docker") is None:
         return
     command = compose_command(directory, "rm", "--stop", "--force", scenario.id)
-    subprocess.run(command, env=_compose_env(state, "en"), capture_output=True, timeout=120)
+    _run_docker(command, _compose_env(state, "en"), timeout=120)
 
 
 # ------------------------------------------------------------------ dispatch
+def check_start(scenario: Scenario, record: dict[str, Any], *, port: int, docker: bool) -> None:
+    """Find out early that a start cannot work, while the old service still runs.
+
+    Raises :class:`RunnerError`. A port held by this scenario's own running
+    service is fine, because that one is stopped before the new one starts.
+    """
+    if docker:
+        _require_docker()
+    if port != record.get("port") or not is_running(scenario, record):
+        if not _wait_until_port_is_free(port, timeout=1.0):
+            raise RunnerError("errors.port_in_use", port=port)
+
+
 def start(state: State, scenario: Scenario, *, port: int, lang: str, docker: bool) -> int | None:
     """Start a service in the requested mode; returns the PID in native mode."""
     if docker:

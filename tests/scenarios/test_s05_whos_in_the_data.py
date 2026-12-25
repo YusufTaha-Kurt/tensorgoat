@@ -140,6 +140,8 @@ def test_unintended_rate_limit_blocks_brute_force(generated):
     ids = [row["candidate_id"] for row in _candidates(generated)]
     members = sorted(_members(generated))
     outsiders = [cid for cid in ids if cid not in members]
+    for _ in range(12):  # a wrong number of ids does not cost an attempt
+        assert client.post("/submit_members", json={"candidate_ids": ids[:4]}).status_code == 422
     for _ in range(10):
         wrong = client.post("/submit_members", json={"candidate_ids": outsiders[:5]})
         assert wrong.status_code == 400

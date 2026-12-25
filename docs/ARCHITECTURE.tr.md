@@ -12,13 +12,14 @@ tensorgoat/
 │   ├── flags.py           bayrak türetme ve doğrulama
 │   ├── state.py           durum dizini (~/.tensorgoat)
 │   ├── scenario.py        Scenario, GenerationContext, Registry
-│   ├── ops.py             oluşturma / kaldırma / bayrak denetimi / çözüm anlatımı, CLI ve web için ortak
+│   ├── ops.py             oluşturma / durdurma / kaldırma / bayrak denetimi / çözüm anlatımı, CLI ve web için ortak
 │   ├── runner.py          servisleri başlatma ve durdurma (yerel süreç ya da Docker)
 │   ├── serve.py           tek senaryoyu sunan sürecin giriş noktası
 │   ├── servicekit.py      ortak servis altyapısı (StateStore, metinler, hatalar)
 │   ├── i18n.py            dil seçimi, kataloglar, İngilizceye geri düşme
 │   ├── numpy_nn.py        elle yazılmış numpy MLP
-│   └── digits.py          ortak "rakam sınıflandırıcıyı eğit" yardımcısı
+│   ├── digits.py          ortak "rakam sınıflandırıcıyı eğit" yardımcısı
+│   └── training.py        sürümler arasında adı değişen scikit-learn seçenekleri
 ├── web/
 │   ├── server.py          yerel web arayüzü (`tensorgoat ui`)
 │   └── static/            sayfası: index.html, app.js, style.css (dış kaynak yok)
@@ -53,12 +54,21 @@ Varsayılan `~/.tensorgoat/` dizinidir, `TENSORGOAT_HOME` ile değiştirilir
 |---|---|
 | `config.yml` | `install_secret` (32 rastgele bayt, onaltılık) ve `lang` tercihi |
 | `state.json` | senaryo başına: oluşturuldu mu, kip, port, pid, çözüldü mü, açılan ipuçları |
+| `state.lock` | boş, `config.yml` ya da `state.json` değişirken kilitli tutulur |
 | `workspace/<senaryo_kimliği>/` | oyuncunun üzerinde çalıştığı dosyalar |
 | `internal/<senaryo_kimliği>/` | yalnız servisin gerek duydukları: `params.json`, `arrays.npz`, `service.log`, `service.token` |
 
-`destroy` senaryonun `workspace/` ve `internal/` klasörlerini siler, ilerlemeyi
-korur. `reset` TensorGoat'un oluşturduğu her şeyi siler, dizindeki başka hiçbir
-şeye dokunmaz.
+`stop` servisi durdurur, dosyalarını korur. `destroy` ayrıca senaryonun
+`workspace/` ve `internal/` klasörlerini siler, ilerlemeyi korur. `reset`
+TensorGoat'un oluşturduğu her şeyi siler, dizindeki başka hiçbir şeye dokunmaz.
+Başka bir program bir dosyayı açık tutuyorsa `destroy` bunu söyler ve senaryo
+listede kalır.
+
+İki süreç (iki terminal ya da terminal ile web arayüzü) durumu aynı anda
+değiştirebilir. Bu yüzden her değişiklik `state.lock` üzerindeki bir kilit
+altında okunur, değiştirilir ve yazılır. Süreç ölürse kilidi işletim sistemi
+bırakır. Dosyalar bölünmez biçimde değiştirilir. Okunamayan bir `config.yml` ya
+da `state.json`, üzerine yazılmadan `*.broken` adıyla saklanır ve bildirilir.
 
 ## Bayrak sistemi
 
@@ -111,7 +121,8 @@ elle serileştirilir. Metin dosyaları her zaman `\n` satır sonuyla yazılır.
 **Kendini denetleyen üreticiler.** Çözülebilirliğin eğitilmiş bir modele bağlı
 olduğu yerlerde (S04, S05, S06) `generate.py` senaryonun güvencelerini (olumlu
 *ve* olumsuz) doğrular ve tohum şanssızsa belirlenimci biçimde bir sonraki
-rastgele akışla yeniden dener. Böylece her kurulum çözülebilir kalır ve yine de
+rastgele akışla yeniden dener. S07 sabit bir model kullanır ve saldırının hedefe
+ulaştığını denetler. Böylece her kurulum çözülebilir kalır ve yine de
 her kurulumun verisi kendine özgü olur.
 
 **Pickle ile saklanmış model yok.** Eğitilmiş scikit-learn modelleri düz
@@ -127,22 +138,28 @@ başlatılır.
 - **Yerel kip (varsayılan).** `python -m tensorgoat.core.serve <id> --host
   127.0.0.1 --port <port> --lang <dil> --token-file <yol>` ayrık bir arka plan
   süreci olarak çalışır. Çıktısı `internal/<id>/service.log` dosyasına gider.
+  Durum dizininde çalışır, böylece oyuncunun bulunduğu klasördeki `random.py`
+  gibi bir dosya Python modüllerinin önüne geçemez.
 - **Sinyalsiz durdurma.** Servis belirteç dosyasını izler ve dosya ortadan
-  kalkınca çıkar. `destroy` dosyayı siler ve portun susmasını bekler. Kayıtlı
-  PID yalnız son çare olarak ve yalnız port hâlâ aynı senaryo olarak yanıt
-  veriyorsa kullanılır. Bu, yeniden başlatma sonrasında eski bir PID'i devralmış
-  ilgisiz bir sürecin öldürülmesini önler ve Windows, macOS ve Linux'ta aynı
+  kalkınca çıkar. `stop` ve `destroy` dosyayı siler ve portun susmasını bekler.
+  Hiçbir süreç kayıtlı PID ile öldürülmez, çünkü yeniden başlatma sonrasında o
+  numara ilgisiz bir sürece ait olabilir. Bu yol Windows, macOS ve Linux'ta aynı
   biçimde çalışır.
+- **Önce denetim.** Olmayacak bir başlatma (port dolu, Docker çalışmıyor) eski
+  servis durdurulmadan reddedilir. `--port` ile seçilen port sonraki başlatma
+  için hatırlanır.
 - **Canlılık** PID ile değil HTTP ile denetlenir (`GET /` senaryo kimliğiyle
   yanıt vermelidir).
-- **Docker (`--docker`).** `docker compose -f docker/compose.yml up -d <id>`.
+- **Docker (`--docker`).** `docker compose -f docker/compose.yml up -d
+  --build <id>`.
   Durum dizini `/data` altına salt okunur bağlanır. Süreç kapsayıcının içinde
   `0.0.0.0` üzerinde dinler (buna mecburdur), compose ise portu ana makinede
   yalnız `127.0.0.1` üzerinde yayımlar. Kapsayıcı yetkisiz bir kullanıcıyla
   çalışır: Linux ve macOS'ta ana makine kullanıcısının uid ve gid değerleriyle
   (bağlanan dizini okuyabilmesi için), öteki sistemlerde imajın kendi
   kullanıcısıyla. Kapsayıcı ayağa kalkmazsa kaldırılır ve günlüğünün son
-  satırları gösterilir.
+  satırları gösterilir. Dosya sistemi salt okunurdur ve Linux yetkileri
+  (capabilities) kaldırılmıştır, servis hiçbir dosyaya yazmaz.
 
 **Neden yalnız 127.0.0.1.** Servisler bilerek zafiyetlidir. Yerel adrese bağlı
 olduklarında yalnız oyuncunun kendi bilgisayarından erişilebilirler. Bir sınama
@@ -174,7 +191,7 @@ Kalıcı hata kodları:
 
 | Kod | HTTP | Kullanan | Anlamı |
 |---|---|---|---|
-| `INVALID_REQUEST` | 422 | hepsi | bozuk gövde |
+| `INVALID_REQUEST` | 422 | hepsi | bozuk gövde ya da yanlış sayıda değer (bütçeden ya da deneme hakkından düşmez) |
 | `INVALID_FEATURES` | 422 | S03, S05 | öznitelik sayısı yanlış ya da değer aralık dışında |
 | `BUDGET_EXCEEDED` | 429 | S03, S06 | sorgu bütçesi tükendi |
 | `INCORRECT` | 400 | S03, S05 | gönderilen yanıt yanlış (kısmi bilgi verilmez) |
@@ -196,6 +213,8 @@ bitirilebilir, tersi de geçerlidir.
 
 - **Çevrimdışı.** Sayfa, dışarıdan betik, yazı tipi ya da görsel yüklemeyen üç
   durağan dosyadır. İçlerinde bir ağ adresi görünürse bir sınama hata verir.
+  İçerik güvenliği ilkesi (content security policy) yalnız sayfanın kendi
+  betiğine izin verir.
 - **Sayfada metin yok.** `GET /api/overview` etkin dil kataloğunun `ui`
   bölümünü gönderir, betik metinleri anahtarla arar. Sınamalar, sayfanın
   kullandığı her anahtarın var olduğunu ve kullanılmayan anahtar kalmadığını
@@ -212,8 +231,8 @@ bitirilebilir, tersi de geçerlidir.
   servislerde CORS başlığı yok), bu yüzden arayüz istekleri
   `runner.call_service` üzerinden iletir. Hedef makine `127.0.0.1` olarak
   sabittir, çağıran yalnız `/` ile başlaması gereken bir yol verir.
-- **Çalışma alanı dosyaları** listelenir ve küçük metin dosyaları önizlenir.
-  Yol çözümlenir ve senaryonun çalışma alanının içinde kalmak zorundadır.
+- **Çalışma alanı dosyaları** listelenir (en çok 300) ve metin dosyaları
+  önizlenir (ilk 300 KB). Yol çözümlenir ve senaryonun çalışma alanının içinde kalmak zorundadır.
 - **İşlenmiş Markdown** (görev tanımı, çözüm anlatımı) sunucuda, ham HTML kapalı
   olarak üretilir. Geri kalan her şey kaçışlanmış metin olarak yerleştirilir.
 - **Çözüm anlatımları** senaryo çözülene kadar kilitlidir. Oyuncu açık bir
@@ -255,6 +274,8 @@ bakınız. Düzenek şöyledir:
   uydurma bir dil doğru biçimde geri düşer ve bayraklar dille değişmez.
   `tests/test_translations.py` ise çevirilerin yer tutucuları, biçim imlerini,
   komutları ve çözüm anlatımlarının yapısını koruduğunu denetler.
+  `tests/test_walkthroughs.py` her çözüm anlatımının Python kodunu iki dilde de
+  bayrağı yazdırana kadar çalıştırır.
 
 ## Sınamalar
 

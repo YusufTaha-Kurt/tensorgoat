@@ -11,7 +11,8 @@ bytecode.
 ## Recon
 
 Do **not** run `pickle.load` on files you do not trust. Start with tools that
-only read bytes:
+only read bytes. Run them in the workspace folder (its path is in the "Next
+steps" box):
 
 ```bash
 file sentiment_model.pkl
@@ -77,9 +78,17 @@ tensorgoat submit pickle_jar 'TGOAT{pickle_jar_............}'
 
 If you load the file anyway, you see only the warning and get the dummy dict.
 The flag is never printed. Whoever loads learns nothing; whoever analyses
-learns everything. With [fickling](https://github.com/trailofbits/fickling) you
-can get a similar picture (`fickling sentiment_model.pkl` decompiles the pickle
-to readable Python, `fickling --check-safety` flags the unsafe import/call).
+learns everything.
+
+Two other tools show only half of the picture:
+
+- [fickling](https://github.com/trailofbits/fickling) decompiles the pickle to
+  readable Python (`fickling sentiment_model.pkl`) and flags the unsafe import
+  and call (`fickling --check-safety -p sentiment_model.pkl`). It is the quickest
+  way to see *what the file does*. It drops values that are never used, though,
+  so the discarded string does not appear in its output.
+- `strings sentiment_model.pkl` prints the base64 text, so it finds the flag, but
+  it does not tell you that the file calls a function when loaded.
 
 ## Why this works
 
@@ -92,8 +101,9 @@ import any callable (`GLOBAL` / `STACK_GLOBAL`) and call it with arguments
 Here the callable is `print`. Nothing prevents it from being `os.system`,
 `subprocess.Popen` or `exec`: a real malicious model file can read your SSH
 keys, steal cloud credentials or install a backdoor the moment you call
-`pickle.load`, `joblib.load`, or `torch.load` without `weights_only=True`. The
-code runs before you have had any chance to look at the "model".
+`pickle.load`, `joblib.load`, or `torch.load` with `weights_only=False` (the
+default before PyTorch 2.6). The code runs before you have had any chance to
+look at the "model".
 
 The file can still return a perfectly working model afterwards, so the victim
 notices nothing.
@@ -106,9 +116,10 @@ notices nothing.
 - **Prefer weights-only formats.** `safetensors` stores tensors and a JSON
   header and has no code-execution mechanism. Ask for (or convert to) it.
 - **If you must load pickle-based checkpoints**, use the restricted loaders:
-  `torch.load(..., weights_only=True)` in PyTorch, or a custom
-  `pickle.Unpickler` whose `find_class` only allows an explicit allowlist of
-  classes. Deny by default.
+  `torch.load(..., weights_only=True)` in PyTorch 2.6 or newer (it is the
+  default there; in older versions it could be bypassed, CVE-2025-32434), or a
+  custom `pickle.Unpickler` whose `find_class` only allows an explicit allowlist
+  of classes. Deny by default.
 - **Scan before loading.** Run a pickle scanner (fickling, picklescan, or the
   scanners built into model hubs) in the pipeline. Treat scanners as a helpful
   filter, not as proof of safety: denylists can be bypassed.
@@ -128,3 +139,5 @@ notices nothing.
 - safetensors: <https://github.com/huggingface/safetensors>
 - PyTorch documentation, `torch.load` and the `weights_only` argument:
   <https://pytorch.org/docs/stable/generated/torch.load.html>
+- CVE-2025-32434, code execution despite `weights_only=True` before PyTorch 2.6:
+  <https://nvd.nist.gov/vuln/detail/CVE-2025-32434>

@@ -21,6 +21,14 @@ x-service: &service
   volumes:
     - ${TENSORGOAT_HOME_DIR:-./.tensorgoat-missing}:/data:ro
   restart: "no"
+  # The service only reads /data and answers requests, so it gets nothing else.
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
 
 services:
   s03_model_heist:

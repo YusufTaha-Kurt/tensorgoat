@@ -107,6 +107,7 @@ def test_service_contract(generated):
             response = client.post(endpoint, json=bad)
             assert response.status_code == 422, (endpoint, bad)
             assert response.json()["error_code"] == "INVALID_REQUEST"
+            assert "message" not in bad or "2000" in response.json()["message"]
 
 
 def test_scam_sentence_match_normalises_case_and_whitespace(generated):

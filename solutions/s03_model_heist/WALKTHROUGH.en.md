@@ -19,11 +19,20 @@ curl http://127.0.0.1:8103/
 `num_accounts`, `late_payments`), their range (0 to 1) and the remaining
 budget. One test query:
 
+```python
+import httpx
+
+print(httpx.post("http://127.0.0.1:8103/score", json={"features": [0.5] * 5}).json())
+# {'approval_probability': 0.512345, 'queries_remaining': 49}
+```
+
+The same with `curl` on macOS and Linux (PowerShell handles the quotes
+differently, so use Python or the API console there):
+
 ```bash
 curl -X POST http://127.0.0.1:8103/score \
      -H 'Content-Type: application/json' \
      -d '{"features": [0.5, 0.5, 0.5, 0.5, 0.5]}'
-# {"approval_probability": 0.512345, "queries_remaining": 49}
 ```
 
 Two observations matter: the answer is a probability with six decimals, and

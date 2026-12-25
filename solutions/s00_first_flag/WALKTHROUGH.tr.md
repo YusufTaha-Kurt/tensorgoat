@@ -24,12 +24,17 @@ görünmez.
 ## Saldırı (adım adım, kod parçalarıyla)
 
 Önizleme belgenin *işlenmiş* hâlini gösterir. Siz *ham* baytları okuyunuz.
+Önce çalışma alanına geçiniz (yolu "Komutlar" kutusunda yazar).
 
 ```bash
+cd <çalışma alanının yolu>
 cat model_card.md
 # ya da doğrudan arayınız
 grep -n "TGOAT" model_card.md
 ```
+
+PowerShell'de ikinci komutun karşılığı `Select-String TGOAT model_card.md`
+komutudur.
 
 Değerlendirme tablosu ile "Limitations" bölümü arasında, önizlemenin sessizce
 attığı bir HTML yorumu vardır.

@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 from importlib.metadata import entry_points
 from pathlib import Path
 
+import pytest
 from helpers import invoke
+from rich.console import Console
 
 from tensorgoat import __version__
-from tensorgoat.core import i18n
+from tensorgoat.core import i18n, ops, runner
 from tensorgoat.core.state import State
 from tensorgoat.scenarios import all_scenarios, get_scenario
 
@@ -196,8 +200,9 @@ def test_both_console_scripts_point_to_the_same_entry():
 
 
 def test_tgoat_alias_runs():
-    bin_dir = Path(sys.executable).parent
-    tgoat = shutil.which("tgoat", path=str(bin_dir)) or shutil.which("tgoat")
+    # Next to python in a virtual environment, in "Scripts" in a Windows installation.
+    folders = os.pathsep.join([str(Path(sys.executable).parent), sysconfig.get_path("scripts")])
+    tgoat = shutil.which("tgoat", path=folders) or shutil.which("tgoat")
     assert tgoat, "the tgoat console script is not installed"
     result = subprocess.run(
         [tgoat, "list"], capture_output=True, text=True, encoding="utf-8", timeout=60
@@ -266,6 +271,227 @@ def test_create_reports_a_busy_port(state: State):
     assert invoke("destroy", "model_heist").exit_code == 0
 
 
+def _busy_port():
+    import socket
+
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    return blocker, blocker.getsockname()[1]
+
+
+def test_a_busy_port_changes_nothing(state: State):
+    """Neither a half-created scenario nor a lost service that was working."""
+    from helpers import free_port
+
+    blocker, busy = _busy_port()
+    with blocker:
+        assert invoke("create", "model_heist", "--port", str(busy)).exit_code == 1
+        assert not state.workspace_dir("s03_model_heist").exists()
+        assert text("list.status_created") not in invoke("list").output
+        assert text("status.none") in invoke("status").output
+        try:
+            assert invoke("create", "model_heist", "--port", str(free_port())).exit_code == 0
+            assert invoke("create", "model_heist", "--port", str(busy)).exit_code == 1
+            assert text("status.running") in invoke("status").output
+        finally:
+            invoke("destroy", "model_heist")
+
+
+def test_a_failed_start_is_shown_the_same_everywhere(state: State, monkeypatch):
+    """Files without a service: list says created, status shows the stopped service."""
+    from helpers import free_port
+
+    broken = [sys.executable, "-c", "raise SystemExit('service is broken')"]
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "native_command", lambda *args: broken)
+        failed = invoke("create", "model_heist", "--port", str(free_port()))
+    assert failed.exit_code == 1
+    assert "service is broken" in failed.output
+    assert text("create.files_ready", slug="model_heist") in failed.output
+    assert text("list.status_created") in invoke("list").output
+    shown = invoke("status").output
+    assert "s03_model_heist" in shown and text("status.stopped") in shown
+    assert text("status.restart_tip") in shown
+    try:
+        assert invoke("create", "model_heist", "--port", str(free_port())).exit_code == 0
+        assert text("status.running") in invoke("status").output
+    finally:
+        assert invoke("destroy", "model_heist").exit_code == 0
+
+
+@pytest.fixture
+def undeletable(state: State, monkeypatch):
+    """The workspace file of s00, held so that it cannot be deleted."""
+    monkeypatch.setattr(ops, "REMOVE_ATTEMPTS", 2)
+    invoke("create", S00)
+    invoke("submit", S00, get_scenario(S00).flag(state))
+    path = state.workspace_dir(S00) / "model_card.md"
+    if os.name == "nt":
+        handle = open(path, "rb")
+        release = handle.close
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root can delete everything")
+        path.parent.chmod(0o500)
+
+        def release() -> None:
+            if path.parent.exists():
+                path.parent.chmod(0o700)
+
+    yield path, release
+    release()
+
+
+def test_destroy_reports_files_it_could_not_delete(state: State, undeletable):
+    path, release = undeletable
+    for args in (("destroy", S00), ("destroy", "--all"), ("reset", "--yes")):
+        result = invoke(*args)
+        assert result.exit_code == 1, args
+        assert path.name in result.output
+        assert text("destroy.done", id=S00) not in result.output
+        assert text("reset.done") not in result.output
+        assert state.record(S00)["created"] is True
+
+    release()
+    assert invoke("destroy", S00).exit_code == 0
+    assert not state.workspace_dir(S00).exists()
+    record = state.record(S00)
+    assert record["created"] is False and record["solved"] is True
+
+
+def test_interrupted_start_leaves_no_service_behind(state: State, monkeypatch):
+    from helpers import free_port
+
+    started = []
+
+    def interrupt(scenario, port, timeout, proc=None):
+        started.append(proc)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner, "_wait_until_ready", interrupt)
+    invoke("create", "model_heist", "--port", str(free_port()))
+    assert len(started) == 1 and started[0].poll() is not None
+
+
+def test_stop_keeps_the_workspace_and_the_port(state: State):
+    from helpers import free_port
+
+    sid, port = "s03_model_heist", free_port()
+    assert invoke("create", sid, "--port", str(port)).exit_code == 0
+    try:
+        notes = state.workspace_dir(sid) / "attack.py"
+        notes.write_text("mine", encoding="utf-8")
+        stopped = invoke("stop", sid)
+        assert stopped.exit_code == 0 and sid in stopped.output
+        assert runner.probe(port) is None
+        assert text("status.stopped") in invoke("status").output
+        assert text("stop.nothing") in invoke("stop", "--all").output
+
+        # The port chosen before is used again, and the notes are still there.
+        assert invoke("create", sid).exit_code == 0
+        assert runner.probe(port)["scenario"] == sid
+        assert notes.read_text(encoding="utf-8") == "mine"
+        assert invoke("stop", "--all").exit_code == 0
+        assert runner.probe(port) is None
+    finally:
+        invoke("destroy", sid)
+    assert invoke("stop").exit_code == 2
+    assert invoke("stop", S00).exit_code == 1
+
+
+def test_no_process_is_killed_by_a_stale_pid(state: State, monkeypatch):
+    """After a reboot the recorded PID may belong to any other program."""
+    from helpers import free_port
+
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        sid = "s03_model_heist"
+        state.update_record(sid, created=True, mode="native", port=free_port(), pid=bystander.pid)
+        # Somebody else (another state directory) serves this scenario there.
+        monkeypatch.setattr(runner, "probe", lambda port, timeout=1.0: {"scenario": sid})
+        monkeypatch.setattr(runner, "STOP_TIMEOUT", 0.3)
+        assert invoke("destroy", sid).exit_code == 0
+        assert bystander.poll() is None
+    finally:
+        bystander.kill()
+        bystander.wait()
+
+
+def test_a_listener_that_does_not_speak_http_is_no_service(state: State):
+    import threading
+
+    blocker, port = _busy_port()
+
+    def answer() -> None:
+        while True:
+            try:
+                connection, _ = blocker.accept()
+            except OSError:
+                return
+            with connection:
+                connection.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+
+    threading.Thread(target=answer, daemon=True).start()
+    with blocker:
+        state.update_record("s03_model_heist", created=True, mode="native", port=port)
+        shown = invoke("status")
+        assert shown.exit_code == 0 and text("status.stopped") in shown.output
+        assert invoke("destroy", "model_heist").exit_code == 0
+
+
+def test_options_for_services_are_refused_for_file_scenarios(state: State):
+    for option in (("--port", "9000"), ("--docker",)):
+        result = invoke("create", S00, *option)
+        assert result.exit_code == 1 and text("errors.no_service", id=S00) in result.output
+    assert state.record(S00)["created"] is False
+
+
+def test_questions_understand_turkish_answers(state: State):
+    invoke("create", S00)
+    for answer, code in (("h", 1), ("HAYIR", 1), ("", 1), ("n", 1), ("belki\nEVET", 0)):
+        result = invoke("--lang", "tr", "reset", input=answer + "\n")
+        assert result.exit_code == code, (answer, result.output)
+        assert state.workspace_dir(S00).exists() is (code == 1)
+
+
+def test_unknown_language_option_is_refused():
+    assert invoke("--lang", "xx", "list").exit_code == 2
+    turkish = invoke("--lang", "tr-TR", "list")
+    assert turkish.exit_code == 0 and i18n.Translator("tr").t("list.title") in turkish.output
+
+
+def test_state_directory_that_is_a_file_is_explained(state: State):
+    state.home.write_text("not a folder", encoding="utf-8")
+    for command in (("list",), ("create", S00), ("reset", "--yes")):
+        result = invoke(*command)
+        assert result.exit_code == 1 and state.home.name in result.output
+
+
+def test_unreadable_state_is_replaced_with_a_notice(state: State):
+    state.home.mkdir()
+    state.state_path.write_text("{broken", encoding="utf-8")
+    state.config_path.write_text("lang: [tr", encoding="utf-8")
+    result = invoke("hint", S00)
+    assert result.exit_code == 0
+    assert "state.json.broken" in result.output
+    assert invoke("reset", "--yes").exit_code == 0
+    assert not state.home.exists()
+
+
+def test_paths_are_not_cut_in_a_narrow_terminal(state: State, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "60")
+    monkeypatch.setattr("tensorgoat.cli.console", Console(width=60))
+    result = invoke("create", S00)
+    assert str(state.workspace_dir(S00)) in result.output
+
+
+def test_destroy_cleans_up_files_without_a_record(state: State):
+    state.workspace_dir(S00).mkdir(parents=True)
+    assert invoke("destroy", S00).exit_code == 0
+    assert not state.workspace_dir(S00).exists()
+
+
 def test_port_cannot_be_combined_with_docker():
     result = invoke("create", "model_heist", "--docker", "--port", "9999")
     assert result.exit_code == 1
@@ -287,3 +513,21 @@ def test_service_speaks_the_cli_language(state: State):
         assert runner.probe(port)["message"] == description
     finally:
         invoke("destroy", "model_heist")
+
+
+def test_a_service_ignores_python_files_in_the_current_folder(tmp_path, monkeypatch):
+    """A player's own ``random.py`` must not shadow the standard library."""
+    from helpers import free_port
+
+    folder = tmp_path / "scripts"
+    folder.mkdir()
+    for name in ("random.py", "tensorgoat.py"):
+        (folder / name).write_text("raise SystemExit('wrong module')\n", encoding="utf-8")
+    monkeypatch.chdir(folder)
+    monkeypatch.setenv("TENSORGOAT_HOME", "relative-home")
+    try:
+        result = invoke("create", "digit_disguise", "--port", str(free_port()))
+        assert result.exit_code == 0, result.output
+        assert (folder / "relative-home" / "workspace" / "s07_digit_disguise").is_dir()
+    finally:
+        assert invoke("destroy", "digit_disguise").exit_code == 0

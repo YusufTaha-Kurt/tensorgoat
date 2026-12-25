@@ -10,9 +10,9 @@ All badges and holders are synthetic.
 from __future__ import annotations
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression
 
 from tensorgoat.core.scenario import GenerationContext
+from tensorgoat.core.training import logistic_regression
 from tensorgoat.scenarios.s06_ghost_badge.model import (
     GRAY,
     confidences,
@@ -55,7 +55,7 @@ def generate(ctx: GenerationContext) -> None:
         images, labels = _training_scans(
             rng, patterns, int(p["scans_per_holder"]), float(p["flip_rate"]), float(p["scan_noise"])
         )
-        model = LogisticRegression(C=float(p["regularisation_c"]), max_iter=5000)
+        model = logistic_regression(float(p["regularisation_c"]), max_iter=5000)
         model.fit(images, labels)
         # Rounded so that the stored model, and with it every answer of the
         # service, does not depend on the last bits of a platform's solver.

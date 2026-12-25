@@ -11,7 +11,8 @@ koduna gizlenmiş bayrağı çıkarmanız gerekiyor.
 ## Keşif
 
 Güvenmediğiniz dosyalarda `pickle.load` **çalıştırmayınız**. Yalnız bayt okuyan
-araçlarla başlayınız.
+araçlarla başlayınız. Komutları çalışma alanında çalıştırınız (yolu "Komutlar"
+kutusunda yazar).
 
 ```bash
 file sentiment_model.pkl
@@ -79,10 +80,17 @@ tensorgoat submit pickle_jar 'TGOAT{pickle_jar_............}'
 
 Dosyayı yine de yüklerseniz yalnız uyarıyı görür ve sahte sözlüğü alırsınız.
 Bayrak hiç yazdırılmaz. Yükleyen hiçbir şey öğrenmez, çözümleyen her şeyi
-öğrenir. [fickling](https://github.com/trailofbits/fickling) ile benzer bir
-tablo elde edebilirsiniz (`fickling sentiment_model.pkl` pickle dosyasını
-okunabilir Python'a çevirir, `fickling --check-safety` güvensiz içe aktarmayı
-ve çağrıyı işaretler).
+öğrenir.
+
+İki araç daha vardır, ikisi de tablonun yalnız yarısını gösterir.
+
+- [fickling](https://github.com/trailofbits/fickling) pickle dosyasını okunabilir
+  Python'a çevirir (`fickling sentiment_model.pkl`), güvensiz içe aktarmayı ve
+  çağrıyı işaretler (`fickling --check-safety -p sentiment_model.pkl`). *Dosyanın
+  ne yaptığını* görmenin en hızlı yolu budur. Hiç kullanılmayan değerleri ise
+  atar, bu yüzden atılan dizgi çıktısında görünmez.
+- `strings sentiment_model.pkl` base64 metnini yazdırır, yani bayrağı bulur.
+  Dosyanın yüklenirken bir işlev çağırdığını ise söylemez.
 
 ## Neden işe yarıyor
 
@@ -96,9 +104,10 @@ işlevi çalıştırmak" aynı düzenektir.
 Buradaki çağrılabilir `print` işlevidir. Onun yerinde `os.system`,
 `subprocess.Popen` ya da `exec` olmasını hiçbir şey engellemez. Gerçek bir
 zararlı model dosyası, siz `pickle.load`, `joblib.load` ya da
-`weights_only=True` olmadan `torch.load` çağırdığınız anda SSH anahtarlarınızı
-okuyabilir, bulut kimlik bilgilerinizi çalabilir ya da arka kapı kurabilir. Kod,
-siz "modele" bakma fırsatı bulamadan çalışır.
+`weights_only=False` ile `torch.load` çağırdığınız anda SSH anahtarlarınızı
+okuyabilir, bulut kimlik bilgilerinizi çalabilir ya da arka kapı kurabilir
+(PyTorch 2.6 öncesinde varsayılan değer `False` idi). Kod, siz "modele" bakma
+fırsatı bulamadan çalışır.
 
 Dosya ardından eksiksiz çalışan bir model de döndürebilir, bu yüzden kurban
 hiçbir şey fark etmez.
@@ -112,10 +121,11 @@ hiçbir şey fark etmez.
   bir JSON başlığı saklar, kod çalıştırma düzeneği yoktur. Modeli bu biçimde
   isteyiniz ya da bu biçime çeviriniz.
 - **Pickle tabanlı kayıtları yüklemek zorundaysanız kısıtlı yükleyicileri
-  kullanınız.** PyTorch'ta `torch.load(..., weights_only=True)` ya da
-  `find_class` yöntemi yalnız açık bir izin listesindeki sınıflara izin veren
-  özel bir `pickle.Unpickler` kullanınız. Varsayılan davranış reddetmek
-  olmalıdır.
+  kullanınız.** PyTorch 2.6 ve sonrasında `torch.load(..., weights_only=True)`
+  kullanınız. Bu değer orada varsayılandır, eski sürümlerde ise aşılabiliyordu
+  (CVE-2025-32434). Öteki yol, `find_class` yöntemi yalnız açık bir izin
+  listesindeki sınıflara izin veren özel bir `pickle.Unpickler` yazmaktır.
+  Varsayılan davranış reddetmek olmalıdır.
 - **Yüklemeden önce tarayınız.** Hatta bir pickle tarayıcı (fickling,
   picklescan ya da model depolarının yerleşik tarayıcıları) çalıştırınız.
   Tarayıcıları güvenlik kanıtı değil, yararlı bir süzgeç sayınız. Yasak
@@ -137,3 +147,5 @@ hiçbir şey fark etmez.
 - safetensors. <https://github.com/huggingface/safetensors>
 - PyTorch belgeleri, `torch.load` ve `weights_only` bağımsız değişkeni.
   <https://pytorch.org/docs/stable/generated/torch.load.html>
+- CVE-2025-32434, PyTorch 2.6 öncesinde `weights_only=True` değerine karşın kod
+  çalıştırma. <https://nvd.nist.gov/vuln/detail/CVE-2025-32434>

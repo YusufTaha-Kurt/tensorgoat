@@ -128,15 +128,18 @@ def create_app(flag_provider, params, default_lang="en", store=None) -> FastAPI:
 
 - `BRIEFING.en.md`: hikâye, hedef, dosyalar ve uç noktalar. Çözümü açık etmez.
   Senaryoda kişiler ya da kuruluşlar hakkında veri varsa verinin sentetik
-  olduğunu söyleyiniz.
+  olduğunu söyleyiniz ve senaryo kimliğini `tests/test_registry.py` ile
+  `tests/test_translations.py` içindeki `SYNTHETIC_DATA` kümesine ekleyiniz.
 - `hints.en.yml`: üç düzey. 1 = zafiyetin türü, 2 = araç ya da teknik,
   3 = adımlar, yine hazır kod olmadan.
 - `i18n.en.yml`: `title`, `summary`, `learning_objectives`, `messages` (dosya
   senaryolarında `messages: {}`).
 - İngilizce başvuru dilidir ve zorunludur. Proje Türkçeyi de içerir
   (`BRIEFING.tr.md`, `hints.tr.yml`, `i18n.tr.yml`, `WALKTHROUGH.tr.md`).
-  Türkçesini yazmıyorsanız değişiklik isteğinde belirtiniz. Biri çevirene kadar
-  metinler İngilizce gösterilir (bakınız [TRANSLATING.tr.md](TRANSLATING.tr.md)).
+  Türkçesini yazmıyorsanız değişiklik isteğinde belirtiniz. Program eksik
+  metinleri İngilizce gösterir ama Türkçe metinler eklenene kadar sınamalar
+  kırmızı kalır. Metinleri projeyi yürütenler ekler (bakınız
+  [TRANSLATING.tr.md](TRANSLATING.tr.md)).
 
 ## 6. Çözüm
 

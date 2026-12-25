@@ -15,9 +15,11 @@
     overview: null,
     detail: null,
     tab: "briefing",
-    busy: null, // name of the action in progress
-    confirm: null, // name of the action waiting for a second click
-    file: null, // {name, text} | {name, binary: true}
+    busy: null, // {name, id}: the action in progress and its scenario
+    confirm: null, // {name, since}: the action waiting for a second click
+    problem: null, // {key, message}: why the last start, stop or clean-up failed
+    port: "",
+    file: null, // {name, text, truncated} | {name, binary: true}
     flag: "",
     flagResult: null, // "correct" | "incorrect"
     request: { method: "GET", path: "/", body: "" },
@@ -26,6 +28,9 @@
     defense: null, // {id, html} | {id, locked: true} | {id, missing: true}
   };
   let strings = {};
+  let visit = 0; // counts page changes, to recognise answers that come too late
+  let pointerDown = false;
+  let lastFocus = null;
 
   // ------------------------------------------------------------------ texts
   function fmt(text, values = {}) {
@@ -94,8 +99,14 @@
     node.className = "toast toast-" + kind;
     node.textContent = message;
     document.getElementById("toasts").append(node);
-    setTimeout(() => node.classList.add("toast-out"), 4200);
-    setTimeout(() => node.remove(), 4800);
+    const shown = kind === "error" ? 12000 : 4200;
+    setTimeout(() => node.classList.add("toast-out"), shown);
+    setTimeout(() => node.remove(), shown + 600);
+  }
+
+  /** Tell screen readers what changed; the element itself stays on the page. */
+  function announce(message) {
+    document.getElementById("announcer").textContent = message;
   }
 
   // ---------------------------------------------------------------- routing
@@ -112,15 +123,31 @@
 
   async function onRoute() {
     const { id, tab } = route();
+    const thisVisit = ++visit;
+    const first = thisVisit === 1;
     state.confirm = null;
     if (!id) {
+      const changed = state.detail !== null;
       state.detail = null;
       render();
+      if (changed) showTop();
       return;
     }
     const changed = !state.detail || state.detail.id !== id;
-    state.tab = tab;
     if (changed) {
+      let detail;
+      try {
+        detail = await api("GET", "/scenarios/" + encodeURIComponent(id));
+      } catch (error) {
+        if (thisVisit !== visit) return;
+        toast(error.message, "error");
+        go(null);
+        return;
+      }
+      if (thisVisit !== visit) return; // another page was opened meanwhile
+      state.detail = detail;
+      state.problem = null;
+      state.port = "";
       state.file = null;
       state.flag = "";
       state.flagResult = null;
@@ -128,16 +155,25 @@
       state.presets = null;
       state.defense = null;
       state.request = { method: "GET", path: "/", body: "" };
-      try {
-        state.detail = await api("GET", "/scenarios/" + encodeURIComponent(id));
-      } catch (error) {
-        toast(error.message, "error");
-        go(null);
-        return;
-      }
     }
+    state.tab = tab === "console" && !state.detail.service ? "briefing" : tab;
     render();
+    if (changed && !first) showTop();
     enterTab();
+  }
+
+  /** Start reading a newly opened page at its top, with the keyboard as well. */
+  function showTop() {
+    lastFocus = null;
+    main.focus({ preventScroll: true });
+    // In the narrow layout the scenario list is above the content.
+    if (window.matchMedia("(max-width: 860px)").matches) main.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }
+
+  /** Is this scenario still the one on the page? */
+  function showing(id) {
+    return state.detail !== null && state.detail.id === id;
   }
 
   function enterTab() {
@@ -149,13 +185,18 @@
   async function loadOverview() {
     state.overview = await api("GET", "/overview");
     strings = state.overview.strings;
-    applyStaticTexts();
-    renderChrome();
   }
 
   async function refreshDetail() {
     if (!state.detail) return;
-    state.detail = await api("GET", "/scenarios/" + state.detail.id);
+    const id = state.detail.id;
+    const detail = await api("GET", "/scenarios/" + id);
+    if (showing(id)) state.detail = detail;
+  }
+
+  function loadFile(id, name) {
+    const path = name.split("/").map(encodeURIComponent).join("/");
+    return api("GET", "/scenarios/" + id + "/files/" + path);
   }
 
   async function loadPresets() {
@@ -166,6 +207,7 @@
         method: "GET",
         path: "/",
       });
+      if (!showing(detail.id)) return;
       const presets = [{ method: "GET", path: "/", body: null }];
       const endpoints = (answer.body && answer.body.endpoints) || {};
       for (const [name, example] of Object.entries(endpoints)) {
@@ -174,25 +216,30 @@
       }
       state.presets = presets;
       if (!state.response) state.response = answer;
-      if (state.detail === detail && state.tab === "console") render();
+      if (state.tab === "console") render();
     } catch (error) {
-      state.presets = [{ method: "GET", path: "/", body: null }];
+      if (showing(detail.id)) state.presets = [{ method: "GET", path: "/", body: null }];
     }
   }
 
   async function loadDefense(reveal) {
     const detail = state.detail;
     if (!detail) return;
-    if (state.defense && state.defense.id === detail.id && (state.defense.html || !reveal)) return;
+    const known = state.defense && state.defense.id === detail.id ? state.defense : null;
+    // "Locked" may be out of date: the scenario can be solved on the command line.
+    if (known && (known.html || !(reveal || detail.solved))) return;
+    let defense;
     try {
       const query = reveal ? "?reveal=true" : "";
       const answer = await api("GET", "/scenarios/" + detail.id + "/walkthrough" + query);
-      state.defense = { id: detail.id, html: answer.html };
+      defense = { id: detail.id, html: answer.html };
     } catch (error) {
-      if (error.status === 423) state.defense = { id: detail.id, locked: true };
-      else state.defense = { id: detail.id, missing: true, message: error.message };
+      if (error.status === 423) defense = { id: detail.id, locked: true };
+      else defense = { id: detail.id, missing: true, message: error.message };
     }
-    if (state.detail === detail && state.tab === "defense") render();
+    if (!showing(detail.id)) return;
+    state.defense = defense;
+    if (state.tab === "defense") render();
   }
 
   // ----------------------------------------------------------------- chrome
@@ -220,12 +267,16 @@
       .join("");
 
     const current = route().id;
-    document.getElementById("nav-home").classList.toggle("is-active", !current);
+    const home = document.getElementById("nav-home");
+    home.classList.toggle("is-active", !current);
+    if (current) home.removeAttribute("aria-current");
+    else home.setAttribute("aria-current", "page");
     document.getElementById("scenario-list").innerHTML = overview.scenarios
       .map(
         (item) => `
         <li>
-          <a class="scenario-link ${item.id === current ? "is-active" : ""}" href="#/${esc(item.id)}">
+          <a class="scenario-link ${item.id === current ? "is-active" : ""}" href="#/${esc(item.id)}"
+            ${item.id === current ? 'aria-current="page"' : ""}>
             <span class="scenario-number">${esc(item.number.slice(1))}</span>
             <span class="scenario-text">
               <span class="scenario-title">${esc(item.title)}</span>
@@ -233,7 +284,8 @@
                 t("minutes", { n: item.minutes }),
               )}</span>
             </span>
-            <span class="dot dot-${esc(item.status)}" title="${esc(t("status_" + item.status))}"></span>
+            <span class="dot dot-${esc(item.status)}" title="${esc(t("status_" + item.status))}"><span
+              class="visually-hidden">${esc(t("status_" + item.status))}</span></span>
           </a>
         </li>`,
       )
@@ -312,15 +364,34 @@
       data-value="${esc(value)}">${esc(t("copy"))}</button>`;
   }
 
+  /** Why the last action failed. Stays until the next one, unlike a toast. */
+  function renderProblem(detail) {
+    if (!state.problem) return "";
+    const portForm =
+      state.problem.key === "ui.port_in_use"
+        ? `<form class="port-form" data-form="port">
+            <label class="field"><span>${esc(t("port_label"))}</span>
+              <input type="number" min="1024" max="65535" required data-field="port"
+                value="${esc(state.port || detail.service.port + 100)}"></label>
+            <button type="submit" class="button" ${state.busy ? "disabled" : ""}>${esc(t("port_start"))}</button>
+          </form>`
+        : "";
+    return `<div class="problem"><p class="result result-bad">${esc(state.problem.message)}</p>${portForm}</div>`;
+  }
+
   function renderControl(detail) {
-    const busy = state.busy;
+    // An action on another scenario blocks the buttons, but is not shown here.
+    const blocked = state.busy ? "disabled" : "";
+    const busy = state.busy && state.busy.id === detail.id ? state.busy.name : null;
+    const confirming = state.confirm !== null && state.confirm.name === "destroy";
     if (!detail.created) {
       const hint = detail.service ? t("action_start_service_hint") : t("action_start_hint");
       return `
         <section class="control control-idle">
           <button type="button" class="button button-primary button-large" data-action="create"
-            ${busy ? "disabled" : ""}>${esc(busy === "create" ? t("working_start") : t("action_start"))}</button>
+            ${blocked}>${esc(busy === "create" ? t("working_start") : t("action_start"))}</button>
           <p class="muted">${esc(hint)}</p>
+          ${renderProblem(detail)}
         </section>`;
     }
     let serviceRow = "";
@@ -340,7 +411,7 @@
     const destroyLabel =
       busy === "destroy"
         ? t("working_destroy")
-        : state.confirm === "destroy"
+        : confirming
           ? t("action_destroy_confirm")
           : t("action_destroy");
     return `
@@ -353,15 +424,24 @@
         ${serviceRow}
         <div class="control-actions">
           <button type="button" class="button" data-action="create" title="${esc(t("action_restart_title"))}"
-            ${busy ? "disabled" : ""}>${esc(busy === "create" ? t("working_start") : t("action_restart"))}</button>
-          <button type="button" class="button button-danger ${state.confirm === "destroy" ? "is-confirm" : ""}"
-            data-action="destroy" ${busy ? "disabled" : ""}>${esc(destroyLabel)}</button>
+            ${blocked}>${esc(busy === "create" ? t("working_start") : t("action_restart"))}</button>
+          ${
+            detail.service && detail.service.running
+              ? `<button type="button" class="button" data-action="stop" ${blocked}>${esc(
+                  busy === "stop" ? t("working_stop") : t("action_stop"),
+                )}</button>`
+              : ""
+          }
+          <button type="button" class="button button-danger ${confirming ? "is-confirm" : ""}"
+            data-action="destroy" ${blocked}>${esc(destroyLabel)}</button>
         </div>
+        ${confirming ? `<p class="warning">${esc(t("action_destroy_warning"))}</p>` : ""}
+        ${renderProblem(detail)}
       </section>`;
   }
 
-  function renderTabs(detail) {
-    const labels = {
+  function tabLabels(detail) {
+    return {
       briefing: t("tab_briefing"),
       files: t("tab_files") + (detail.files.length ? " (" + detail.files.length + ")" : ""),
       console: t("tab_console"),
@@ -369,11 +449,15 @@
       flag: t("tab_flag"),
       defense: t("tab_defense"),
     };
+  }
+
+  function renderTabs(detail) {
+    const labels = tabLabels(detail);
     return TABS.filter((name) => name !== "console" || detail.service)
       .map(
         (name) => `
-        <a class="tab ${state.tab === name ? "is-active" : ""}" role="tab"
-          aria-selected="${state.tab === name}" href="#/${esc(detail.id)}/${name}">${esc(labels[name])}</a>`,
+        <a class="tab ${state.tab === name ? "is-active" : ""}"
+          ${state.tab === name ? 'aria-current="page"' : ""} href="#/${esc(detail.id)}/${name}">${esc(labels[name])}</a>`,
       )
       .join("");
   }
@@ -425,11 +509,15 @@
     if (state.file && state.file.binary) preview = `<p class="empty">${esc(t("files_binary"))}</p>`;
     else if (state.file)
       preview = `<div class="preview-head"><code>${esc(state.file.name)}</code></div>
+        ${state.file.truncated ? `<p class="muted">${esc(t("files_truncated"))}</p>` : ""}
         <pre class="code">${esc(state.file.text)}</pre>`;
     return `
       <p class="muted">${esc(t("files_intro"))}</p>
       <div class="files">
-        <ul class="file-list">${rows}</ul>
+        <div>
+          <ul class="file-list">${rows}</ul>
+          ${detail.more_files ? `<p class="muted">${esc(t("files_more", { n: detail.files.length }))}</p>` : ""}
+        </div>
         <div class="preview">${preview}</div>
       </div>`;
   }
@@ -509,12 +597,8 @@
       </form>
       <h3>${esc(t("console_response"))}</h3>
       <div class="response">${response}</div>
-      ${
-        snippet
-          ? `<details class="snippet"><summary>${esc(t("console_python"))}</summary>
-              <pre class="code">${esc(snippet)}</pre>${copyButton(snippet)}</details>`
-          : ""
-      }`;
+      <details class="snippet" ${snippet ? "" : "hidden"}><summary>${esc(t("console_python"))}</summary>
+        <pre class="code">${esc(snippet)}</pre>${copyButton(snippet)}</details>`;
   }
 
   function panelHints(detail) {
@@ -571,12 +655,13 @@
     if (!defense) return `<p class="loading">${esc(t("loading"))}</p>`;
     if (defense.missing) return `<p class="empty">${esc(defense.message)}</p>`;
     if (defense.locked) {
-      const label = state.confirm === "reveal" ? t("defense_reveal_confirm") : t("defense_reveal");
+      const confirming = state.confirm !== null && state.confirm.name === "reveal";
+      const label = confirming ? t("defense_reveal_confirm") : t("defense_reveal");
       return `
         <div class="locked">
           <h3>${esc(t("defense_locked"))}</h3>
           <p class="muted">${esc(t("defense_locked_text"))}</p>
-          <button type="button" class="button button-danger ${state.confirm === "reveal" ? "is-confirm" : ""}"
+          <button type="button" class="button button-danger ${confirming ? "is-confirm" : ""}"
             data-action="reveal">${esc(label)}</button>
         </div>`;
     }
@@ -593,7 +678,6 @@
       flag: panelFlag,
       defense: panelDefense,
     };
-    const tab = state.tab === "console" && !detail.service ? "briefing" : state.tab;
     const note = detail.fallback ? `<p class="fallback">${esc(t("fallback_note"))}</p>` : "";
     return `
       <article class="scenario">
@@ -610,14 +694,65 @@
           ${note}
         </header>
         ${renderControl(detail)}
-        <nav class="tabs" role="tablist">${renderTabs(detail)}</nav>
-        <section class="panel" role="tabpanel">${panels[tab](detail)}</section>
+        <nav class="tabs" aria-label="${esc(detail.title)}">${renderTabs(detail)}</nav>
+        <section class="panel" aria-label="${esc(tabLabels(detail)[state.tab])}">${panels[state.tab](detail)}</section>
       </article>`;
   }
 
+  /** A selector that finds "the same" control again after the page was rebuilt. */
+  function selectorOf(node) {
+    const area = node && node.closest("#main, #scenario-list, #lang-switch");
+    if (!area || node === area) return null;
+    const attributes = ["data-field", "data-action", "data-name", "data-index", "data-lang", "href"];
+    const own = attributes
+      .filter((name) => node.hasAttribute(name))
+      .map((name) => `[${name}="${CSS.escape(node.getAttribute(name))}"]`);
+    if (!own.length && node.tagName !== "SUMMARY") return null;
+    return `#${area.id} ${node.tagName.toLowerCase()}${own.join("")}`;
+  }
+
+  /** Rebuild the page without taking focus, selection or scrolling from the player. */
   function render() {
+    const before = document.activeElement;
+    const selector = selectorOf(before);
+    // A button that is disabled while it works loses the focus: remember it.
+    if (selector) lastFocus = selector;
+    else if (before !== document.body) lastFocus = null;
+    const typing = selector && typeof before.selectionStart === "number";
+    const selection = typing ? [before.selectionStart, before.selectionEnd] : null;
+    const page = main.dataset.page;
+    const snippetOpen = main.querySelector("details[open]") !== null;
+    const scrolled = [...main.querySelectorAll(".code")].map((node) => [node.scrollTop, node.scrollLeft]);
+
+    draw();
+
+    main.dataset.page = state.detail ? state.detail.id + "/" + state.tab : "";
+    if (page === main.dataset.page) {
+      const snippet = main.querySelector("details");
+      if (snippet) snippet.open = snippetOpen;
+      main.querySelectorAll(".code").forEach((node, index) => {
+        if (scrolled[index]) [node.scrollTop, node.scrollLeft] = scrolled[index];
+      });
+    }
+    const again = lastFocus && document.querySelector(lastFocus);
+    if (again && !again.disabled) {
+      again.focus({ preventScroll: true });
+      if (selection && typeof again.selectionStart === "number") again.setSelectionRange(...selection);
+    }
+  }
+
+  function draw() {
+    applyStaticTexts();
     renderChrome();
+    document.title = (state.detail ? state.detail.title + " · " : "") + "TensorGoat";
     main.innerHTML = state.detail ? renderScenario() : renderHome();
+    for (const block of main.querySelectorAll(".prose pre")) {
+      const frame = document.createElement("div");
+      frame.className = "code-frame";
+      block.replaceWith(frame);
+      frame.append(block);
+      frame.insertAdjacentHTML("beforeend", copyButton(block.textContent.trimEnd()));
+    }
     for (const link of main.querySelectorAll(".prose a[href^='http']")) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -625,15 +760,28 @@
   }
 
   // ---------------------------------------------------------------- actions
+  const SHOWN_AS_PROBLEM = ["create", "stop", "destroy"];
+
+  /** Run one action at a time. ``work`` must check showing(id) after waiting. */
   async function run(name, work) {
     if (state.busy) return;
-    state.busy = name;
+    const id = state.detail ? state.detail.id : null;
+    state.busy = { name, id };
     state.confirm = null;
+    if (SHOWN_AS_PROBLEM.includes(name)) state.problem = null;
     render();
     try {
       await work();
     } catch (error) {
-      toast(error.message, "error");
+      if (SHOWN_AS_PROBLEM.includes(name) && showing(id)) {
+        state.problem = { key: error.key, message: error.message };
+        announce(error.message);
+        try {
+          await refreshDetail();
+        } catch (ignored) {
+          /* the message above already says what is wrong */
+        }
+      } else toast(error.message, "error");
     } finally {
       state.busy = null;
       try {
@@ -646,10 +794,29 @@
   }
 
   function needsSecondClick(name) {
-    if (state.confirm === name) return false;
-    state.confirm = name;
+    const now = performance.now();
+    if (state.confirm && state.confirm.name === name) {
+      // The second half of a double click is not an answer to the question.
+      return now - state.confirm.since < 700;
+    }
+    state.confirm = { name, since: now };
     render();
+    if (name === "destroy") announce(t("action_destroy_warning"));
     return true;
+  }
+
+  async function start(body) {
+    const id = state.detail.id;
+    await run("create", async () => {
+      const detail = await api("POST", "/scenarios/" + id + "/create", body);
+      toast(t("started_toast"), "good");
+      if (!showing(id)) return;
+      state.detail = detail;
+      state.presets = null;
+      state.response = null;
+      state.file = null;
+    });
+    enterTab();
   }
 
   const actions = {
@@ -664,43 +831,52 @@
       });
     },
     async create() {
+      await start({});
+    },
+    async stop() {
       const id = state.detail.id;
-      await run("create", async () => {
-        state.detail = await api("POST", "/scenarios/" + id + "/create", {});
+      await run("stop", async () => {
+        const detail = await api("POST", "/scenarios/" + id + "/stop", {});
+        if (!showing(id)) return;
+        state.detail = detail;
         state.presets = null;
         state.response = null;
-        state.file = null;
-        toast(t("started_toast"), "good");
       });
-      enterTab();
     },
     async destroy() {
       if (needsSecondClick("destroy")) return;
       const id = state.detail.id;
       await run("destroy", async () => {
-        state.detail = await api("POST", "/scenarios/" + id + "/destroy", {});
+        const detail = await api("POST", "/scenarios/" + id + "/destroy", {});
+        toast(t("destroyed_toast"), "info");
+        if (!showing(id)) return;
+        state.detail = detail;
         state.file = null;
         state.presets = null;
         state.response = null;
-        toast(t("destroyed_toast"), "info");
       });
     },
     async hint() {
       const id = state.detail.id;
       await run("hint", async () => {
-        state.detail = await api("POST", "/scenarios/" + id + "/hint", {});
+        const detail = await api("POST", "/scenarios/" + id + "/hint", {});
+        if (!showing(id)) return;
+        state.detail = detail;
+        announce(detail.hints.opened[detail.hints.opened.length - 1]);
       });
     },
     async file(target) {
       const name = target.dataset.name;
+      const id = state.detail.id;
       if (target.dataset.viewable !== "true") {
         state.file = { name, binary: true };
         render();
         return;
       }
       try {
-        const path = name.split("/").map(encodeURIComponent).join("/");
-        state.file = await api("GET", "/scenarios/" + state.detail.id + "/files/" + path);
+        const file = await loadFile(id, name);
+        if (!showing(id)) return;
+        state.file = file;
       } catch (error) {
         toast(error.message, "error");
       }
@@ -732,12 +908,17 @@
   };
 
   const forms = {
+    async port() {
+      await start({ port: Number(state.port || state.detail.service.port + 100) });
+    },
     async flag() {
       const id = state.detail.id;
       await run("flag", async () => {
         const answer = await api("POST", "/scenarios/" + id + "/submit", { flag: state.flag });
+        if (!showing(id)) return;
         state.detail = answer.scenario;
         state.flagResult = answer.correct ? "correct" : "incorrect";
+        announce(t(answer.correct ? "flag_correct" : "flag_incorrect"));
         if (answer.correct) state.defense = null;
       });
     },
@@ -756,13 +937,18 @@
       }
       await run("console", async () => {
         try {
-          state.response = await api("POST", "/scenarios/" + id + "/request", {
+          const response = await api("POST", "/scenarios/" + id + "/request", {
             method: request.method,
             path: request.path,
             body,
           });
+          if (!showing(id)) return;
+          state.response = response;
+          announce(t("console_status", { status: response.status }));
         } catch (error) {
+          if (!showing(id)) return;
           state.response = { error: error.message };
+          announce(error.message);
           if (error.status === 409) await refreshDetail();
         }
       });
@@ -791,8 +977,21 @@
   main.addEventListener("input", (event) => {
     const field = event.target.dataset.field;
     if (field === "flag") state.flag = event.target.value;
-    else if (field === "path" || field === "body") state.request[field] = event.target.value;
+    else if (field === "port") state.port = event.target.value;
+    else if (field === "path" || field === "body") {
+      state.request[field] = event.target.value;
+      updateSnippet();
+    }
   });
+
+  function updateSnippet() {
+    const node = main.querySelector(".snippet");
+    if (!node) return;
+    const snippet = pythonSnippet(state.detail);
+    node.hidden = !snippet;
+    node.querySelector(".code").textContent = snippet;
+    node.querySelector("[data-action=copy]").dataset.value = snippet;
+  }
 
   main.addEventListener("change", (event) => {
     if (event.target.dataset.field === "method") {
@@ -802,13 +1001,30 @@
   });
 
   window.addEventListener("hashchange", onRoute);
+  for (const [name, down] of [["pointerdown", true], ["pointerup", false], ["pointercancel", false]]) {
+    window.addEventListener(name, () => (pointerDown = down), true);
+  }
+
+  const snapshot = () => JSON.stringify([state.overview, state.detail, state.file]);
+
   window.addEventListener("focus", async () => {
-    // Pick up what the command line changed in the meantime.
+    // Pick up what the command line changed in the meantime. The player may
+    // already be clicking or typing: redraw only if there is something new,
+    // and never between pressing and releasing the mouse button.
     if (state.busy || !state.overview) return;
+    const before = snapshot();
     try {
       await loadOverview();
       await refreshDetail();
-      render();
+      const { detail, file } = state;
+      if (detail && file && !file.binary) {
+        const listed = detail.files.some((item) => item.name === file.name);
+        const fresh = listed ? await loadFile(detail.id, file.name) : null;
+        if (state.file === file) state.file = fresh;
+      }
+      while (pointerDown) await new Promise((resolve) => setTimeout(resolve, 30));
+      if (snapshot() !== before) render();
+      enterTab();
     } catch (error) {
       /* shown on the next action */
     }

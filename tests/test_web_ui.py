@@ -69,6 +69,15 @@ def test_requests_for_another_host_are_rejected(ui):
     assert ui.get("/api/overview", headers={"Host": "localhost:8100"}).status_code == 200
 
 
+def test_no_other_page_can_embed_the_interface(ui):
+    page = ui.get("/")
+    policy = page.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in policy and "default-src 'none'" in policy
+    nonce = re.search(r"'nonce-([^']+)'", policy).group(1)
+    assert f'<script nonce="{nonce}">' in page.text
+    assert page.text.count("<script") == 2, "an inline script without the nonce would not run"
+
+
 def test_interface_listens_on_localhost_only():
     source = (REPO_ROOT / "tensorgoat" / "web" / "server.py").read_text(encoding="utf-8")
     assert "host=runner.BIND_HOST" in source and "0.0.0.0" not in source
@@ -186,6 +195,68 @@ def test_file_view_cannot_leave_the_workspace(ui, state):
     assert ui.get(f"/api/scenarios/{S00}/files/missing.txt").status_code == 404
 
 
+def test_file_list_and_preview_cope_with_real_workspaces(ui, state):
+    ui.post(f"/api/scenarios/{S00}/create", json={})
+    root = state.workspace_dir(S00)
+    (root / "big.csv").write_text("a,b\n" * 200_000, encoding="utf-8")
+    (root / "powershell.txt").write_text("çıktı", encoding="utf-16")
+    (root / ".venv" / "lib").mkdir(parents=True)
+    (root / ".venv" / "lib" / "module.py").write_text("", encoding="utf-8")
+    detail = ui.get(f"/api/scenarios/{S00}").json()
+    assert [item["name"] for item in detail["files"]] == [
+        "big.csv",
+        "model_card.md",
+        "powershell.txt",
+    ]
+    assert detail["more_files"] is False
+    big = ui.get(f"/api/scenarios/{S00}/files/big.csv").json()
+    assert big["truncated"] is True and len(big["text"]) == server.MAX_VIEW_BYTES
+    small = ui.get(f"/api/scenarios/{S00}/files/powershell.txt").json()
+    assert small == {"name": "powershell.txt", "text": "çıktı", "truncated": False}
+    assert ui.get(f"/api/scenarios/{S00}/files/model_card.md%00.txt").status_code == 404
+
+    many = root / "many"
+    many.mkdir()
+    for number in range(server.MAX_LISTED_FILES):
+        (many / f"{number}.txt").touch()
+    detail = ui.get(f"/api/scenarios/{S00}").json()
+    assert len(detail["files"]) == server.MAX_LISTED_FILES and detail["more_files"] is True
+
+
+def test_the_poisoned_dataset_can_be_previewed(ui, state):
+    """The one file S04 is about must not be called a binary file."""
+    scenario = get_scenario("s04_trojan_filter")
+    scenario.generate(state)
+    shown = ui.get(f"/api/scenarios/{scenario.id}/files/training_data.csv")
+    assert shown.status_code == 200 and shown.json()["text"].startswith("id,text,label")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows locks open files")
+def test_clean_up_reports_an_open_file(ui, state, monkeypatch):
+    monkeypatch.setattr(ops, "REMOVE_ATTEMPTS", 1)
+    ui.post(f"/api/scenarios/{S00}/create", json={})
+    with open(state.workspace_dir(S00) / "model_card.md", encoding="utf-8"):
+        response = ui.post(f"/api/scenarios/{S00}/destroy", json={})
+    assert response.status_code == 409 and response.json()["error"] == "errors.files_in_use"
+    assert "model_card.md" in response.json()["message"]
+    assert ui.get(f"/api/scenarios/{S00}").json()["created"] is True
+    assert ui.post(f"/api/scenarios/{S00}/destroy", json={}).json()["created"] is False
+
+
+def test_unexpected_file_errors_are_explained(state, monkeypatch):
+    app = server.create_ui_app(state, "en", token=TOKEN)
+    client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False)
+    client.headers["X-TGoat-Token"] = TOKEN
+
+    def disk_full(*args, **kwargs):
+        raise OSError(28, "No space left on device", "state.json")
+
+    monkeypatch.setattr(ops, "create", disk_full)
+    response = client.post(f"/api/scenarios/{S00}/create", json={})
+    assert response.status_code == 500
+    assert "No space left on device" in response.json()["message"]
+
+
 def test_binary_files_are_listed_but_not_shown(ui):
     sid = "s01_hidden_weights"
     created = ui.post(f"/api/scenarios/{sid}/create", json={}).json()
@@ -207,6 +278,7 @@ def test_service_scenario_and_request_console(ui, state):
             "running": True,
             "url": f"http://127.0.0.1:{port}",
             "mode": "native",
+            "port": port,
         }
         root = ui.post(f"/api/scenarios/{sid}/request", json={"method": "GET", "path": "/"})
         assert root.status_code == 200
@@ -222,6 +294,17 @@ def test_service_scenario_and_request_console(ui, state):
         failed = ui.post(f"/api/scenarios/{sid}/request", json=request).json()
         assert failed["status"] == 422 and failed["body"]["error_code"] == "INVALID_FEATURES"
 
+        # Spaces and Turkish letters reach the service instead of breaking the request.
+        for path in ("/a b", "/ş", "/?q=ü"):
+            odd = ui.post(f"/api/scenarios/{sid}/request", json={"method": "GET", "path": path})
+            assert odd.status_code == 200 and odd.json()["status"] in (200, 404), path
+
+        # Stopped and started again without naming the port: it stays the same.
+        stopped = ui.post(f"/api/scenarios/{sid}/stop", json={}).json()
+        assert stopped["created"] is True and stopped["service"]["running"] is False
+        again = ui.post(f"/api/scenarios/{sid}/create", json={}).json()["service"]
+        assert again["running"] is True and again["port"] == port
+
         for bad in (
             {"method": "GET", "path": "http://example.com/"},
             {"method": "GET", "path": "@example.com/"},
@@ -232,11 +315,13 @@ def test_service_scenario_and_request_console(ui, state):
             assert response.status_code == 400, bad
     finally:
         destroyed = ui.post(f"/api/scenarios/{sid}/destroy", json={})
+    assert destroyed.status_code == 200, destroyed.text
     assert destroyed.json()["service"] == {
         "created": False,
         "running": False,
         "url": None,
         "mode": None,
+        "port": 8103,
     }
     stopped = ui.post(f"/api/scenarios/{sid}/request", json={"method": "GET", "path": "/"})
     assert stopped.status_code == 409 and stopped.json()["error"] == "ui.console_not_running"
@@ -260,8 +345,9 @@ def test_a_busy_port_is_reported_in_words(ui):
         port = blocker.getsockname()[1]
         response = ui.post("/api/scenarios/s03_model_heist/create", json={"port": port})
     assert response.status_code == 409
-    assert response.json()["error"] == "errors.port_in_use"
-    assert str(port) in response.json()["message"]
+    assert response.json()["error"] == "ui.port_in_use"
+    message = response.json()["message"]
+    assert str(port) in message and "--port" not in message, "the page has no --port"
     assert ui.post("/api/scenarios/s03_model_heist/create", json={"port": 80}).status_code == 400
     ui.post("/api/scenarios/s03_model_heist/destroy", json={})
 
@@ -277,6 +363,9 @@ def test_language_switch_is_remembered(ui, state):
     detail = ui.get(f"/api/scenarios/{S00}").json()
     english_title = i18n.load_yaml(get_scenario(S00).path / "i18n.en.yml")["title"]
     assert detail["title"] != english_title and detail["fallback"] is False
+    # "tensorgoat lang" in a terminal reaches the open page as well.
+    state.set_lang("en")
+    assert ui.get("/api/overview").json()["lang"] == "en"
     # Flags never depend on the language.
     flag = get_scenario(S00).flag(state)
     assert ui.post(f"/api/scenarios/{S00}/submit", json={"flag": flag}).json()["correct"] is True

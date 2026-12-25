@@ -10,7 +10,8 @@ you have to find it without trusting the README.
 
 ## Recon
 
-The workspace holds two files:
+Change into the workspace folder (its path is in the "Next steps" box) and run
+everything below from there. It holds two files:
 
 ```
 README.md                 claims: MLP 64 -> 32 -> 10, four tensors, nothing unusual
@@ -25,7 +26,7 @@ A safetensors file is easy to read by hand:
 | Bytes | Content |
 |---|---|
 | 0-7 | `N`: header length, unsigned 64-bit little-endian |
-| 8 .. 8+N | JSON header: tensor names, dtypes, shapes, byte offsets, plus an optional `__metadata__` map of free text |
+| 8 .. 7+N | JSON header: tensor names, dtypes, shapes, byte offsets, plus an optional `__metadata__` map of free text |
 | rest | raw tensor data |
 
 ```python

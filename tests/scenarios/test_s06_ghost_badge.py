@@ -93,6 +93,7 @@ def test_service_contract(generated):
         response = client.post("/recognise", json={"pixels": bad})
         assert response.status_code == 422
         assert response.json()["error_code"] == "INVALID_REQUEST"
+        assert "exactly 64 numbers" in response.json()["message"]
     assert client.post("/recognise", json={}).json()["error_code"] == "INVALID_REQUEST"
     for bad in ([1.5] + [0.5] * 63, [-0.1] + [0.5] * 63):
         response = client.post("/recognise", json={"pixels": bad})
@@ -195,6 +196,8 @@ def test_unintended_unlock_leaks_no_distance(generated):
 def test_unintended_rate_limit_blocks_unlock_brute_force(generated):
     client = client_for(generated, SID)  # default: 10 attempts per minute
     vault = _vault_pattern(generated)
+    for _ in range(12):  # a malformed request does not cost an attempt
+        assert client.post("/unlock", json={"cells": [0]}).status_code == 422
     for _ in range(10):
         assert client.post("/unlock", json={"cells": [0] * CELLS}).status_code == 400
     for pattern in ([0] * CELLS, vault):

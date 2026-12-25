@@ -31,12 +31,13 @@ Ask the model about every candidate and compare how sure it is:
 import csv, httpx
 
 URL = "http://127.0.0.1:8105"
-names = httpx.get(URL).json()["features"]
+api = httpx.Client(base_url=URL)  # one client for all requests is much faster
+names = api.get("/").json()["features"]
 rows = list(csv.DictReader(open("candidates.csv", encoding="utf-8")))
 
 results = []
 for r in rows:
-    out = httpx.post(f"{URL}/predict", json={"features": [float(r[n]) for n in names]}).json()
+    out = api.post("/predict", json={"features": [float(r[n]) for n in names]}).json()
     results.append((out["confidence"], r["candidate_id"], out["churn_probability"], r["churned"]))
 
 for line in sorted(results, reverse=True):
@@ -62,7 +63,7 @@ is often wrong. Submit the top five:
 
 ```python
 members = [cid for _, cid, _, _ in sorted(results, reverse=True)[:5]]
-print(httpx.post(f"{URL}/submit_members", json={"candidate_ids": members}).json())
+print(api.post("/submit_members", json={"candidate_ids": members}).json())
 ```
 
 A slightly more careful variant (used by `solve.py`) ranks by the probability

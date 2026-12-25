@@ -15,7 +15,8 @@ help:
   version_option: "Sürümü gösterir ve çıkar."
   list: "Bütün senaryoları zorluk, tür ve durumlarıyla listeler."
   create: "Senaryonun dosyalarını üretir, varsa servisini başlatır ve görev tanımını gösterir."
-  destroy: "Senaryonun servisini durdurur ve çalışma alanını siler."
+  stop: "Senaryonun servisini durdurur, çalışma alanını korur."
+  destroy: "Senaryonun servisini durdurur ve çalışma alanını içindeki kendi dosyalarınızla birlikte siler."
   status: "Çalışan senaryo servislerini ve adreslerini gösterir."
   hint: "İpucu gösterir (1 ile 3 arası düzey). Her düzey için bir önceki açılmış olmalıdır."
   submit: "Bayrağı denetler. Doğru bayrak senaryoyu çözüldü olarak işaretler."
@@ -31,6 +32,7 @@ help:
   opt_docker: "Servisi yerel Python süreci yerine Docker ile çalıştırır."
   opt_port: "Servis için başka bir yerel port kullanır (yalnız yerel kipte)."
   opt_all: "Oluşturulmuş bütün senaryoları kaldırır."
+  opt_all_stop: "Bütün servisleri durdurur."
   opt_yes: "Onay sormaz."
   opt_ui_port: "Web arayüzünün yerel portu."
   opt_no_browser: "Tarayıcıyı kendiliğinden açmaz."
@@ -62,10 +64,11 @@ type:
 create:
   generating: "[bold]{id}[/bold] üretiliyor..."
   starting_service: "Yerel servis başlatılıyor..."
+  files_ready: "Senaryonun dosyaları hazır, servisi çalışmıyor. Yeniden deneyiniz.  tensorgoat create {slug}"
   next_steps_title: "Komutlar"
   workspace: "Çalışma alanı  {path}"
   service: "Servis         {url}  (yalnız 127.0.0.1 dinlenir)"
-  explore: "Keşif          curl {url}/"
+  explore: "Keşif          {curl} {url}/"
   hint: "İpucu          tensorgoat hint {slug}"
   submit: "Bayrak         tensorgoat submit {slug} 'TGOAT{{...}}'"
   cleanup: "Temizlik       tensorgoat destroy {slug}"
@@ -77,6 +80,19 @@ briefing:
   categories: "Kategoriler"
   tools: "Önerilen araçlar  {tools}"
   objectives: "Öğrenecekleriniz"
+
+# Kabul edilen yanıtlar küçük harfle ve virgülle ayrılarak yazılır. "y", "yes",
+# "n" ve "no" her dilde geçerlidir.
+confirm:
+  accept: "e,evet"
+  decline: "h,hayır"
+  choices_default_yes: "[E/h]"
+  choices_default_no: "[e/H]"
+  not_understood: "Evet ya da hayır yazınız."
+
+stop:
+  done: "[bold]{id}[/bold] servisi durdu, çalışma alanı korundu. Yeniden başlatabilirsiniz.  tensorgoat create {slug}"
+  nothing: "Durdurulacak servis yok."
 
 destroy:
   done: "[bold]{id}[/bold] kaldırıldı. Servis durdu, çalışma alanı silindi."
@@ -132,8 +148,14 @@ errors:
   unknown_language: "'{lang}' dili yok. Kullanılabilir diller {langs}"
   unknown_hint_level: "Bu senaryoda 1 ile {total} arası ipucu düzeyi vardır."
   destroy_needs_target: "Kaldırılacak senaryoyu yazınız ya da --all kullanınız."
+  stop_needs_target: "Durdurulacak senaryoyu yazınız ya da --all kullanınız."
+  no_service: "{id} yalnız dosyalardan oluşur. Servisi olmadığı için --port, --docker ve 'stop' kullanılamaz."
+  home_not_a_folder: "{path} durum dizini olarak kullanılamadı, klasör değil dosyadır. TENSORGOAT_HOME değişkenine bir klasör yazınız."
+  file_access: "{path} dosyasına ya da klasörüne erişilemedi. {reason}"
+  file_replaced: "Okunamayan bir TensorGoat dosyası yeniden oluşturuldu. Eskisi saklandı.  {path}\nÜzerinde çalıştığınız senaryoları yeniden oluşturunuz, bayrakları değişmiş olabilir."
   port_with_docker: "--port ile --docker birlikte kullanılamaz (Docker portu docker/compose.yml içinde sabittir)."
   port_in_use: "127.0.0.1 üzerinde {port} portu kullanılıyor. Portu boşaltınız ya da --port ile başka bir port seçiniz."
+  files_in_use: "Dosya ya da klasör kullanımda veya yazmaya karşı korumalı.  {path}\nBunu kullanan programları ve terminal pencerelerini kapatıp yeniden deneyiniz."
   service_failed: "Servis başlatılamadı. Günlüğün son satırları ({log_path})\n{log}"
   docker_missing: "Docker bulunamadı. Docker'ı kurunuz ya da komutu --docker olmadan çalıştırınız."
   docker_files_missing: "docker/compose.yml bulunamadı. Docker kipi için TensorGoat deposunun bir kopyası gereklidir."
@@ -142,7 +164,7 @@ errors:
   walkthrough_missing: "{id} için çözüm anlatımı kurulu değil. Çevrimiçi okuyabilirsiniz.  https://github.com/YusufTaha-Kurt/tensorgoat/tree/main/solutions/{id}"
 
 service:
-  invalid_request: "İstek gövdesi bu uç nokta için uygun değil. Beklenen biçim için GET / yanıtına bakınız."
+  invalid_request: "İstek gövdesi bu uç nokta için uygun değil. JSON gövdesini 'Content-Type: application/json' başlığıyla gönderip biçimini GET / yanıtıyla karşılaştırınız."
   rate_limited: "Çok fazla deneme yapıldı. Bir dakika bekleyip yeniden deneyiniz."
 
 # Yerel web arayüzünün metinleri (tensorgoat ui). Yer tutucuları sayfa doldurur.
@@ -165,7 +187,7 @@ ui:
   welcome_title: "TensorGoat'a hoş geldiniz"
   welcome_text: "Her senaryoda içine bilerek zafiyet konmuş küçük bir makine öğrenmesi modeli ya da model dosyası vardır. Zafiyeti bulunuz, bayrağı alınız, sonra gerçek sistemlerde bu saldırının nasıl önlendiğini okuyunuz."
   start_first: "{title} ile başla"
-  continue_with: "{title} ile sürdür"
+  continue_with: "{title} ile devam et"
   all_solved: "Bütün senaryolar çözüldü."
   warning_title: "Bilerek zafiyetli"
   warning_text: "Senaryo servisleri tasarım gereği zafiyet içerir ve yalnız 127.0.0.1 üzerinde dinler. Servisleri ağa açmayınız."
@@ -188,6 +210,12 @@ ui:
   action_restart_title: "Dosyalar yeniden üretilir, servis yeniden başlatılır ve sayaçları sıfırlanır. Çalışma alanındaki kendi notlarınız korunur."
   action_destroy: "Temizle"
   action_destroy_confirm: "Silmek için yeniden tıklayınız"
+  action_destroy_warning: "Çalışma alanı, içindeki kendi dosyalarınızla birlikte silinecek. İlerlemeniz korunur."
+  action_stop: "Servisi durdur"
+  working_stop: "Durduruluyor..."
+  port_in_use: "{port} portunu başka bir program kullanıyor. O programı kapatınız ya da başka bir port seçiniz."
+  port_label: "Port"
+  port_start: "Bu portta başlat"
   working_start: "Başlatılıyor..."
   working_destroy: "Temizleniyor..."
   started_toast: "Senaryo hazır."
@@ -212,7 +240,9 @@ ui:
   files_empty: "Dosyalar senaryo başlatılınca üretilir."
   files_intro: "Bu dosyalar çalışma alanınızdadır. Üzerlerinde kendi araçlarınızla çalışınız."
   files_select: "Önizleme için bir dosya seçiniz."
-  files_binary: "Bu dosya ikili biçimdedir. Çalışma alanından kendi araçlarınızla açınız."
+  files_binary: "Bu dosyanın metin önizlemesi yoktur. Çalışma alanından kendi araçlarınızla açınız."
+  files_truncated: "Dosyanın yalnız başı gösteriliyor. Tamamını çalışma alanından açabilirsiniz."
+  files_more: "Yalnız ilk {n} dosya listeleniyor."
 
   console_intro: "Senaryonun yerel servisine tek tek istek gönderebilirsiniz. Döngü ve hesap için küçük bir betik yazınız."
   console_not_running: "Servis çalışmıyor. Önce senaryoyu başlatınız."
@@ -230,7 +260,7 @@ ui:
   hints_intro: "İpuçları üç düzeydir ve her biri biraz daha fazlasını açık eder. Önce kendiniz deneyiniz."
   hints_none: "Henüz ipucu açılmadı."
   hints_level: "İpucu {level}"
-  hints_show: "İpucu {level}/{total} göster"
+  hints_show: "{level}. ipucunu göster (toplam {total})"
   hints_done: "Son ipucu buydu. Çözümün tamamı Savunma sekmesindedir."
 
   flag_intro: "Bulduğunuz bayrağı buraya yapıştırınız."
